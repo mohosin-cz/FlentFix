@@ -3,6 +3,7 @@ import { HIGH_VALUE_VIDEO_THRESHOLD, validateProofVideo } from '../utils/proofVi
 import EstimateDashboard from '../components/estimate/EstimateDashboard'
 import ItemDrawer from '../components/estimate/ItemDrawer'
 import RateDrawer from '../components/estimate/RateDrawer'
+import VersionsDrawer from '../components/estimate/VersionsDrawer'
 import { MediaLightbox, TypeSeg, ScoreChip, MediaCell, FilterSelect } from '../components/estimate/parts'
 import { CSS } from '../components/estimate/workbenchCss'
 import { uiType, dbType, tc, fmt, itemTot, getScore, needsPricing, invPrice, maxSort, isCosted, isActuals } from '../utils/estimateHelpers'
@@ -82,6 +83,8 @@ function EstimateWorkbenchInner() {
   // A lineage link lands on #row-<id>: scroll there and open the drawer on it.
   useHashScroll(!loading && items.length > 0, { prefix: 'row-', onHit: setPinnedId })
   const [rateDrawerOpen, setRateDrawerOpen] = useState(false)
+  const [versionsOpen, setVersionsOpen]   = useState(false)
+  const [linkBusy, setLinkBusy]           = useState(false)
   const [ctxMenu, setCtxMenu]             = useState(null)
   const [collapsed, setCollapsed]         = useState(new Set())
   const [notesEditing, setNotesEditing]   = useState(false)
@@ -177,7 +180,7 @@ function EstimateWorkbenchInner() {
     setLoading(true)
     const [{ data: { user } }, { data: est }] = await Promise.all([
       supabase.auth.getUser(),
-      supabase.from('estimates').select('id,pid,inspection_id,status,notes,share_token,created_at,created_by,total,current_version,locked,locked_at,locked_by,first_viewed_at,approved_by_name,approved_at,sent_at,sent_total').eq('id', id).maybeSingle(),
+      supabase.from('estimates').select('id,pid,inspection_id,status,notes,share_token,created_at,created_by,total,current_version,locked,locked_at,locked_by,first_viewed_at,approved_by_name,approved_at,sent_at,sent_total,link_revoked_at,link_revoked_by').eq('id', id).maybeSingle(),
     ])
     setUserEmail(user?.email || null)
     if (!est) { setError('Estimate not found'); setLoading(false); return }
@@ -514,7 +517,7 @@ function EstimateWorkbenchInner() {
   }
 
   function copyLink() {
-    const url = estimate?.share_token
+    const url = estimate?.share_token && !estimate?.link_revoked_at
       ? `${window.location.origin}/e/${estimate.share_token}`
       : `${window.location.origin}/estimate/${id}`
     try {
@@ -617,6 +620,7 @@ function EstimateWorkbenchInner() {
   async function handleSend() {
     if (blockedFinal()) return
     if (sending) return
+    if (estimate?.link_revoked_at) { setSendError('The landlord link is off — turn it on before sending'); return }
     setSending(true)
     setSendError(null)
 
@@ -747,6 +751,24 @@ function EstimateWorkbenchInner() {
     const it = items.find(i => i.id === itemId)
     logActivity(supabase, id, { action: 'decision', field: 'status', old_value: it?.status, new_value: decision, item_id: itemId, item_name: it?.item_name, changed_by: userEmail })
     return null
+  }
+
+  // Turn the landlord link off (the page stops opening for anyone outside
+  // Flent and open sessions end) or back on. estimate_set_link logs it.
+  async function toggleLink() {
+    const open = !!estimate?.link_revoked_at
+    const msg = open
+      ? 'Turn the landlord link back on? Anyone with the link and the access code can open the estimate again.'
+      : 'Turn off the landlord link? The page stops opening for the landlord straight away and anyone already in is signed out. Pulse users can still preview it.'
+    if (!window.confirm(msg)) return
+    setLinkBusy(true)
+    const { error } = await supabase.rpc('estimate_set_link', { p_estimate_id: id, p_open: open })
+    setLinkBusy(false)
+    if (error) { setSendError(error.message); return }
+    const now = new Date().toISOString()
+    setEstimate(p => ({ ...p, link_revoked_at: open ? null : now, link_revoked_by: open ? null : userEmail }))
+    if (!open) setAccessOpen(false)
+    logActivity(supabase, id, { action: open ? 'link_reopened' : 'link_revoked', changed_by: userEmail })
   }
 
   // Lines still owed a decision: everything live except approved and rejected.
@@ -1034,6 +1056,7 @@ function EstimateWorkbenchInner() {
   const status   = estimate?.status || 'draft'
   const isViewed = status === 'viewed'
   const shareUrl = estimate?.share_token ? `${window.location.origin}/e/${estimate.share_token}` : null
+  const linkOff  = !!estimate?.link_revoked_at
   const mrShift  = panelOpen ? 430 : 0
 
   // ── Render ────────────────────────────────────────────────────────────────────
@@ -1060,7 +1083,8 @@ function EstimateWorkbenchInner() {
               {inspection?.house_type && <span className="sub"> · {inspection.house_type}</span>}
               <span className="sub"> · v{estimate?.current_version || versionCount}</span>
               {isViewed && <span className="pill viewed" style={{ marginLeft:8 }}>VIEWED</span>}
-              {status !== 'draft' && !isLocked && <span className="pill" title="The landlord sees your edits as you make them, until the estimate is marked final" style={{ marginLeft:8,background:'rgba(74,222,128,0.12)',color:'var(--good)',border:'1px solid rgba(74,222,128,0.3)' }}>● live</span>}
+              {linkOff && <span className="pill" title={`Landlord link turned off${estimate.link_revoked_by ? ` by ${estimate.link_revoked_by.split('@')[0]}` : ''} — internal only`} style={{ marginLeft:8,color:'var(--clay)',borderColor:'rgba(208,112,80,.4)' }}>LINK OFF</span>}
+              {status !== 'draft' && !isLocked && !linkOff && <span className="pill" title="The landlord sees your edits as you make them, until the estimate is marked final" style={{ marginLeft:8,background:'rgba(74,222,128,0.12)',color:'var(--good)',border:'1px solid rgba(74,222,128,0.3)' }}>● live</span>}
               {isLocked && <span className="pill" style={{ marginLeft:8,background:'rgba(200,150,62,0.15)',color:'var(--gold)',border:'1px solid rgba(200,150,62,0.3)' }}>FINAL</span>}
             </div>
             {exGuess && (
@@ -1074,9 +1098,16 @@ function EstimateWorkbenchInner() {
         <div className="acts">
           {!isLocked && <button className="btn ghost tct tct-bare" onClick={handleRegenerate} disabled={generating}>{generating ? 'Regen…' : 'Regen'}</button>}
           <button className="btn ghost tct tct-bare" onClick={() => setNotesEditing(p => !p)}>Notes</button>
+          <button className="btn ghost tct tct-bare" onClick={() => { setPinnedId(null); setVersionsOpen(p => !p) }}>Versions</button>
           {shareUrl && <button className="btn ghost tct tct-bare" onClick={() => window.open(shareUrl,'_blank')}>Preview</button>}
           <button className="btn ghost tct tct-bare" onClick={copyLink}>{copied ? 'Copied!' : 'Copy link'}</button>
-          {shareUrl && status !== 'draft' && <button className="btn ghost tct tct-bare" onClick={() => accessOpen ? setAccessOpen(false) : showAccess()}>Access code</button>}
+          {shareUrl && status !== 'draft' && !linkOff && <button className="btn ghost tct tct-bare" onClick={() => accessOpen ? setAccessOpen(false) : showAccess()}>Access code</button>}
+          {shareUrl && status !== 'draft' && (
+            <button className="btn ghost tct tct-bare" onClick={toggleLink} disabled={linkBusy}
+              style={{ color: linkOff ? 'var(--good)' : 'var(--clay)' }}>
+              {linkBusy ? '…' : linkOff ? 'Turn link on' : 'Turn link off'}
+            </button>
+          )}
           {sendError && (
             <span style={{ fontSize:11,color:'#f87171',fontFamily:'var(--mono)',maxWidth:260,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap' }} title={sendError}>
               ⚠ {sendError}
@@ -1086,8 +1117,8 @@ function EstimateWorkbenchInner() {
             const liveCount = items.filter(i => i.status !== 'removed').length
             const isEmpty = liveCount === 0
             return (
-              <button className="btn primary tct tct-raised" onClick={handleSend} disabled={sending || isEmpty}
-                title={isEmpty ? 'Nothing to send — estimate has no items' : undefined}>
+              <button className="btn primary tct tct-raised" onClick={handleSend} disabled={sending || isEmpty || linkOff}
+                title={isEmpty ? 'Nothing to send — estimate has no items' : linkOff ? 'The landlord link is off — turn it on to send' : undefined}>
                 {sending ? 'Sending…' : isEmpty ? 'No items' : status === 'draft' ? 'Send →' : 'Resend →'}
               </button>
             )
@@ -1106,7 +1137,7 @@ function EstimateWorkbenchInner() {
       </header>
 
       {/* Landlord access — link, code, Slack status */}
-      {accessOpen && shareUrl && (
+      {accessOpen && shareUrl && !linkOff && (
         <div style={{ display:'flex',flexWrap:'wrap',alignItems:'center',gap:'8px 16px',padding:'10px 20px',background:'var(--panel)',borderBottom:'1px solid var(--line)',fontSize:12,fontFamily:'var(--mono)' }}>
           <span style={{ color:'var(--muted)' }}>LANDLORD ACCESS</span>
           <a href={shareUrl} target="_blank" rel="noreferrer" style={{ color:'var(--ink)',overflowWrap:'anywhere' }}>{shareUrl}</a>
@@ -1138,7 +1169,7 @@ function EstimateWorkbenchInner() {
         {/* Notes bar */}
         {notesEditing && (
           <div className="notes-bar">
-            <textarea value={notesDraft} onChange={e => setNotesDraft(e.target.value)} placeholder="Internal notes for this estimate…" rows={3}
+            <textarea value={notesDraft} onChange={e => setNotesDraft(e.target.value)} placeholder="Notes for this estimate. The landlord sees these on their page while the link is on." rows={3}
               style={{ flex:1,padding:'8px 10px',background:'var(--panel2)',border:'1px solid var(--line)',borderRadius:5,color:'var(--ink2)',fontSize:13,resize:'vertical',outline:'none',fontFamily:'var(--sans)',transition:'border-color .15s' }}
               onFocus={e => e.target.style.borderColor='var(--gold)'} onBlur={e => e.target.style.borderColor='var(--line)'}
             />
@@ -1500,6 +1531,7 @@ function EstimateWorkbenchInner() {
 
       {/* Rate drawer */}
       <RateDrawer open={rateDrawerOpen} onClose={() => setRateDrawerOpen(false)} onSelectMaterial={handleSelectMaterial} onSelectLabour={handleSelectLabour} />
+      <VersionsDrawer open={versionsOpen} onClose={() => setVersionsOpen(false)} estimate={estimate} items={items} isLocked={isLocked} onRestored={loadData} />
 
       {/* Lightbox */}
       {lightbox && lightbox.urls.length > 0 && (
