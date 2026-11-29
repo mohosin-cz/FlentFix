@@ -100,7 +100,7 @@ export default function EstimateWorkspace() {
     if (ests?.length) {
       const [{ data: inv }, { data: vers }, { data: disps }] = await Promise.all([
         supabase.from('tax_invoices').select('id').eq('estimate_id', ests[0].id).order('created_at', { ascending: false }).limit(1).maybeSingle(),
-        supabase.from('estimate_versions').select('id, version_number, total, status, created_by, created_at').eq('estimate_id', ests[0].id).order('version_number', { ascending: false }),
+        supabase.from('estimate_versions').select('id, version_number, total, status, kind, label, created_by, created_at').eq('estimate_id', ests[0].id).order('version_number', { ascending: false }),
         supabase.from('estimate_disputes').select('*').eq('estimate_id', ests[0].id).order('created_at', { ascending: true }),
       ])
       setInvoiceId(inv?.id || null)
@@ -369,7 +369,12 @@ export default function EstimateWorkspace() {
                   >
                     Open Workbench →
                   </button>
-                  {current.share_token && (
+                  {current.share_token && current.link_revoked_at && (
+                    <span title="The landlord link is off. Turn it back on from the workbench." style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: '8px 16px', minHeight: 44, border: '1px solid rgba(208,112,80,0.4)', borderRadius: 6, fontSize: 12, color: '#d07050', fontFamily: 'var(--font-mono, monospace)' }}>
+                      Link off · internal
+                    </span>
+                  )}
+                  {current.share_token && !current.link_revoked_at && (
                     <button
                       onClick={async () => {
                         const shareToken = current.share_token
@@ -737,10 +742,11 @@ export default function EstimateWorkspace() {
                                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                                   <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--text, #e8e8f0)', fontFamily: 'var(--font-mono, monospace)' }}>v{ver.version_number}</span>
                                   {isLatest && <span style={{ fontSize: 9, color: 'var(--accent, #c8963e)', fontFamily: 'var(--font-mono, monospace)', letterSpacing: '0.06em' }}>LATEST</span>}
-                                  <StatusBadge status={ver.status} />
+                                  <span style={{ fontSize: 9, color: 'var(--text-muted, #6b6d82)', fontFamily: 'var(--font-mono, monospace)', letterSpacing: '0.06em', textTransform: 'uppercase' }}>{ver.kind || 'sent'}</span>
                                 </div>
                                 <span style={{ fontSize: 11, color: 'var(--text-muted, #6b6d82)', fontFamily: 'var(--font-mono, monospace)' }}>{fmtShort(ver.created_at)}</span>
                               </div>
+                              {ver.label && <div style={{ fontSize: 12, color: 'var(--text, #e8e8f0)', marginBottom: 4 }}>{ver.label}</div>}
                               <div style={{ fontSize: 11, color: 'var(--text-muted, #6b6d82)', marginBottom: 8 }}>
                                 {(ver.total || 0) > 0 ? `₹${ver.total.toLocaleString('en-IN')}` : '—'}
                                 {ver.created_by ? ` · ${ver.created_by.split('@')[0]}` : ''}
