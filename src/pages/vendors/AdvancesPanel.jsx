@@ -140,7 +140,7 @@ function RecordSheet({ periods, onClose, onSaved }) {
             </div>
             <div><label style={lab}>Spread over</label>
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                {[1, 2, 3, 4, 6].map(n => <Btn key={n} small tone={months === n ? 'soft' : undefined} onClick={() => setMonths(n)}>{n === 1 ? 'One month' : `${n}`}</Btn>)}
+                {[1, 2, 3, 4, 5, 6].map(n => <Btn key={n} small tone={months === n ? 'soft' : undefined} onClick={() => setMonths(n)}>{n === 1 ? 'One month' : `${n}`}</Btn>)}
               </div>
             </div>
           </div>
