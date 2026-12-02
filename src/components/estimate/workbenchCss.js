@@ -105,7 +105,7 @@ export const CSS = `
 .ghead .gr{font-family:var(--mono);font-size:10.5px;color:var(--faint)}
 .ghead .gr b{color:var(--ink)}
 .grp-body{overflow-x:auto}
-.colhead,.row{display:grid;grid-template-columns:16px 22px 44px 148px 1fr 78px 78px 34px 88px 122px 56px 16px;gap:10px;align-items:center;padding:8px 13px;min-width:700px}
+.colhead,.row{display:grid;grid-template-columns:16px 16px 22px 44px 148px 1fr 78px 78px 34px 88px 122px 56px 16px;gap:10px;align-items:center;padding:8px 13px;min-width:726px}
 .colhead{padding:7px 13px;border-bottom:1px solid var(--line)}
 .colhead span{font-family:var(--mono);font-size:9px;font-weight:500;letter-spacing:.06em;text-transform:uppercase;color:#4c515c}
 .row{border-bottom:1px solid rgba(35,39,47,.55);cursor:pointer;transition:background .12s}
@@ -344,6 +344,33 @@ export const CSS = `
   .row.q-new:not(.active){animation:none;box-shadow:inset 3px 0 0 var(--amber)}
 }
 
+/* ── Bulk decisions ────────────────────────────────────────────────────────
+   A tick box leads every decidable line and every group's column header. The
+   bar sticks to the bottom of the board while anything is ticked, inside the
+   board so it moves over when the drawer opens. */
+.selc{display:flex;align-items:center;justify-content:center;cursor:pointer;margin:-8px -5px;padding:8px 5px}
+.selbox{width:14px;height:14px;margin:0;cursor:pointer;accent-color:var(--gold)}
+.row.is-sel{background:rgba(227,170,90,.06)}
+.row.is-sel:hover{background:rgba(227,170,90,.09)}
+.bulkbar{position:sticky;bottom:14px;z-index:5;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 14px;margin-top:14px;padding:10px 12px 10px 16px;background:var(--panel2);border:1px solid var(--line2);border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.45)}
+.bulk-sum{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 10px;font-family:var(--mono);font-size:12px;color:var(--muted)}
+.bulk-sum b{color:var(--ink);font-weight:600}
+.bulk-link{background:none;border:none;padding:0;color:var(--gold);font-family:var(--mono);font-size:11.5px;cursor:pointer}
+.bulk-link:hover{text-decoration:underline}
+.bulk-acts{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.bulk-btn{min-height:34px;padding:0 13px;border-radius:7px;border:1px solid var(--line2);background:transparent;color:var(--ink2);font-family:var(--sans);font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap}
+.bulk-btn:hover:not(:disabled){background:rgba(255,255,255,.05)}
+.bulk-btn:disabled{opacity:.45;cursor:not-allowed}
+.bulk-app{color:var(--good);border-color:rgba(95,174,110,.4);background:rgba(95,174,110,.12)}
+.bulk-app:hover:not(:disabled){background:rgba(95,174,110,.2)}
+.bulk-rej{color:var(--clay);border-color:rgba(208,112,80,.45);background:rgba(208,112,80,.12)}
+.bulk-rej:hover:not(:disabled){background:rgba(208,112,80,.2)}
+.bulk-clr{color:var(--muted)}
+.bulk-note{min-width:260px;height:34px;padding:0 10px;background:var(--panel);border:1px solid var(--line2);border-radius:7px;color:var(--ink);font-family:var(--sans);font-size:13px;outline:none}
+.bulk-note:focus{border-color:var(--gold)}
+.bulk-err{flex-basis:100%;color:var(--clay);font-size:12px}
+.bulk-flash{justify-content:flex-start;font-family:var(--mono);font-size:12px;color:var(--good)}
+
 /* ── Responsive overrides ──────────────────────────────────────────────────
    Kept last on purpose. These lost to base rules declared further down the
    file — same specificity, later wins — which had quietly killed the 44px
@@ -371,6 +398,12 @@ export const CSS = `
   .acts{flex-wrap:wrap;justify-content:flex-end;gap:6px;min-width:0}
   /* Full touch targets where there is no pointer to aim with. */
   .sfbtn{min-height:44px;padding:10px 14px}
+  /* The bar spans the screen above the thumb; actions get full touch height
+     and the reason box takes its own line. */
+  .bulkbar{bottom:10px;padding:10px}
+  .bulk-acts{width:100%}
+  .bulk-btn{min-height:44px;flex:1 1 auto}
+  .bulk-note{flex:1 1 100%;min-width:0;height:44px;font-size:16px}
   /* Two per row. Stacked, five filters cost ~260px of scrolling before the
      first item comes into view. */
   .fbar{gap:6px}
