@@ -4,9 +4,10 @@ import EstimateDashboard from '../components/estimate/EstimateDashboard'
 import ItemDrawer from '../components/estimate/ItemDrawer'
 import RateDrawer from '../components/estimate/RateDrawer'
 import VersionsDrawer from '../components/estimate/VersionsDrawer'
+import BulkBar, { SelBox } from '../components/estimate/BulkBar'
 import { MediaLightbox, TypeSeg, ScoreChip, MediaCell, FilterSelect } from '../components/estimate/parts'
 import { CSS } from '../components/estimate/workbenchCss'
-import { uiType, dbType, tc, fmt, itemTot, getScore, needsPricing, invPrice, maxSort, isCosted, isActuals } from '../utils/estimateHelpers'
+import { uiType, dbType, tc, fmt, itemTot, getScore, needsPricing, invPrice, maxSort, isCosted, isActuals, bulkTargets } from '../utils/estimateHelpers'
 import { useNavigate, useParams } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { reconcileEstimate, resolveInspectionWithData } from '../utils/generateEstimate'
@@ -30,6 +31,9 @@ const VALID_COLUMNS = new Set([
 // Sentinel for "this field is empty" in a facet filter. Not a real value, so
 // it cannot collide with a trade or area someone actually typed.
 const FACET_BLANK = '\u0000blank'
+
+// A line can take a decision unless it is off the estimate.
+const canDecide = (i) => !['removed', 'excluded'].includes(i.status)
 
 const REASON_SHORT = {
   why_needed: 'why?', more_photos: 'photos', cost_breakdown: 'cost?',
@@ -109,6 +113,10 @@ function EstimateWorkbenchInner() {
   const [disputeMap, setDisputeMap]       = useState({})
   const [drawerInitTab, setDrawerInitTab] = useState('details')
   const [pulseIds, setPulseIds]           = useState(new Set())
+  // Lines ticked for a bulk decision, and the anchor for shift-click ranges.
+  const [sel, setSel]                     = useState(() => new Set())
+  const selAnchor                         = useRef(null)
+  const [bulkFlash, setBulkFlash]         = useState(null)
   const initialQueryIds                   = useRef(null)
   const prevDisputeMapRef                 = useRef({})
 
@@ -741,16 +749,42 @@ function EstimateWorkbenchInner() {
     if (isLocked) return FINAL_MSG
     const { error } = await supabase.rpc('estimate_staff_decide', { p_item_id: itemId, p_decision: decision, p_note: note || null })
     if (error) return error.message
+    applyDecisions([itemId], decision, note)
+    return null
+  }
+
+  // The same decision on every ticked line, in one transaction: if any line
+  // fails, none change. Lines that already carry the decision are skipped
+  // (see bulkTargets).
+  async function decideSelected(decision, note) {
+    if (isLocked) return FINAL_MSG
+    const targets = bulkTargets(items.filter(i => sel.has(i.id)), decision)
+    if (targets.length === 0) return null
+    const ids = targets.map(i => i.id)
+    const { error } = await supabase.rpc('estimate_staff_decide_many', { p_item_ids: ids, p_decision: decision, p_note: note || null })
+    if (error) return error.message
+    applyDecisions(ids, decision, note)
+    setSel(new Set()); selAnchor.current = null
+    const n = ids.length
+    const verb = decision === 'approved' ? 'approved' : decision === 'rejected' ? 'rejected' : 'put back to awaiting'
+    setBulkFlash(`${n} line${n === 1 ? '' : 's'} ${verb}`)
+    return null
+  }
+
+  // Mirror a saved decision locally and log it, one activity row per line.
+  function applyDecisions(itemIds, decision, note) {
     const now = new Date().toISOString()
-    setItems(prev => prev.map(i => i.id !== itemId ? i : {
+    const ids = new Set(itemIds)
+    setItems(prev => prev.map(i => !ids.has(i.id) ? i : {
       ...i, status: decision,
       approved_at: decision === 'approved' ? now : null, approved_by_email: decision === 'approved' ? userEmail : null,
       rejected_at: decision === 'rejected' ? now : null, rejected_by_email: decision === 'rejected' ? userEmail : null,
       rejection_note: decision === 'rejected' ? (note || null) : null,
     }))
-    const it = items.find(i => i.id === itemId)
-    logActivity(supabase, id, { action: 'decision', field: 'status', old_value: it?.status, new_value: decision, item_id: itemId, item_name: it?.item_name, changed_by: userEmail })
-    return null
+    for (const it of items) {
+      if (!ids.has(it.id)) continue
+      logActivity(supabase, id, { action: 'decision', field: 'status', old_value: it.status, new_value: decision, item_id: it.id, item_name: it.item_name, changed_by: userEmail })
+    }
   }
 
   // Turn the landlord link off (the page stops opening for anyone outside
@@ -940,6 +974,60 @@ function EstimateWorkbenchInner() {
     }))
   }, [items, matchesQuery])
 
+  // ── Bulk selection ────────────────────────────────────────────────────────────
+
+  // Tickable lines in the order they sit on screen: trade by trade, skipping
+  // collapsed groups and lines that can't take a decision (excluded).
+  const selectable = useMemo(() =>
+    tradeGroups.filter(g => !collapsed.has(g.trade)).flatMap(g => g.rows).filter(canDecide)
+  , [tradeGroups, collapsed])
+
+  // Ticks follow what is on screen. A line that a filter, a search or a
+  // collapsed group hides drops out, so a bulk action never touches a line
+  // you can't see.
+  useEffect(() => {
+    setSel(prev => {
+      if (prev.size === 0) return prev
+      const ok = new Set(isLocked ? [] : selectable.map(i => i.id))
+      const next = new Set([...prev].filter(x => ok.has(x)))
+      return next.size === prev.size ? prev : next
+    })
+  }, [selectable, isLocked])
+
+  useEffect(() => {
+    if (!bulkFlash) return
+    const t = setTimeout(() => setBulkFlash(null), 3500)
+    return () => clearTimeout(t)
+  }, [bulkFlash])
+
+  // Shift-click ticks (or unticks) everything between the last line clicked
+  // and this one.
+  function toggleSel(itemId, shift) {
+    const anchor = selAnchor.current
+    setSel(prev => {
+      const next = new Set(prev)
+      const on = !prev.has(itemId)
+      const a = shift && anchor ? selectable.findIndex(i => i.id === anchor) : -1
+      const b = selectable.findIndex(i => i.id === itemId)
+      const span = a >= 0 && b >= 0 ? selectable.slice(Math.min(a, b), Math.max(a, b) + 1) : [{ id: itemId }]
+      for (const it of span) { if (on) next.add(it.id); else next.delete(it.id) }
+      return next
+    })
+    selAnchor.current = itemId
+  }
+
+  function toggleGroupSel(rows) {
+    const ids = rows.filter(canDecide).map(i => i.id)
+    setSel(prev => {
+      const next = new Set(prev)
+      const all = ids.length > 0 && ids.every(x => prev.has(x))
+      for (const x of ids) { if (all) next.delete(x); else next.add(x) }
+      return next
+    })
+  }
+
+  const selLines = useMemo(() => items.filter(i => sel.has(i.id)), [items, sel])
+
   const panelOpen = pinnedId !== null
 
   function navigateDrawer(delta) {
@@ -973,7 +1061,10 @@ function EstimateWorkbenchInner() {
       } else if (e.key === 'End') {
         e.preventDefault(); const last=navigable[navigable.length-1]; if (last) setPinnedId(last.id)
       } else if (e.key === 'Escape') {
-        e.preventDefault(); setPinnedId(null)
+        // Closes the open line first; with none open, clears the ticks.
+        e.preventDefault()
+        if (pinnedId) setPinnedId(null)
+        else setSel(prev => prev.size ? new Set() : prev)
       } else if (e.key === 'Enter') {
         e.preventDefault()
         if (pinnedId) setPinnedId(null)
@@ -1304,6 +1395,15 @@ function EstimateWorkbenchInner() {
                     {/* Column headers */}
                     <div className="grp-body">
                       <div className="colhead">
+                        {(() => {
+                          const ids = isLocked ? [] : rows.filter(canDecide).map(r => r.id)
+                          const n = ids.filter(x => sel.has(x)).length
+                          return ids.length === 0 ? <span /> : (
+                            <SelBox checked={n === ids.length} mixed={n > 0 && n < ids.length}
+                              label={`Select every ${trade || 'uncategorised'} line`}
+                              onToggle={() => toggleGroupSel(rows)} />
+                          )
+                        })()}
                         <span />
                         <span className="sl">#</span>
                         <span>Cond</span>
@@ -1340,6 +1440,7 @@ function EstimateWorkbenchInner() {
                           item.status === 'disputed' ? 's-disputed' : '',
                           qNeedsReply && !isApproved ? 'q-open' : '',
                           isQNew ? 'q-new' : '',
+                          sel.has(item.id) ? 'is-sel' : '',
                         ].filter(Boolean).join(' ')
                         const media    = mediaMap[item.line_item_id] || []
 
@@ -1357,6 +1458,10 @@ function EstimateWorkbenchInner() {
                               else moveAcrossTrade(fId, dT)
                               dragRef.current = null; setDragOverId(null); setDragOverTrade(null)
                             }}>
+                            {!isLocked && canDecide(item)
+                              ? <SelBox checked={sel.has(item.id)} label={`Select ${item.item_name || 'line'}`}
+                                  onToggle={shift => toggleSel(item.id, shift)} />
+                              : <span />}
                             <div className="hnd" draggable={!needle && !isLocked} style={isLocked ? { visibility:'hidden' } : undefined}
                               onDragStart={e => { e.stopPropagation(); dragRef.current = { itemId: item.id, trade: item.trade || '' }; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', item.id) }}
                               onDragEnd={() => { dragRef.current = null; setDragOverId(null); setDragOverTrade(null) }}>⠿</div>
@@ -1455,6 +1560,17 @@ function EstimateWorkbenchInner() {
               No items yet.{' '}
               <span style={{ color:'var(--gold)',cursor:'pointer' }} onClick={() => setRateDrawerOpen(true)}>+ Add item</span>
             </div>
+          )}
+
+          {!isLocked && (
+            <BulkBar
+              lines={selLines}
+              shownCount={selectable.length}
+              onSelectAllShown={() => setSel(new Set(selectable.map(i => i.id)))}
+              onClear={() => { setSel(new Set()); selAnchor.current = null }}
+              onDecide={decideSelected}
+              flash={bulkFlash}
+            />
           )}
         </main>
       </div>

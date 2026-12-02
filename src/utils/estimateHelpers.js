@@ -93,6 +93,16 @@ export function landlordNumbers(items) {
   return out
 }
 
+// Which of the ticked lines a bulk decision would change. Lines that already
+// carry the decision are left alone, so approving a mix doesn't restamp who
+// approved the others and when. Undo ('pending') only applies to approved and
+// rejected lines, as it does in the drawer.
+export function bulkTargets(lines, decision) {
+  const st = (i) => i.status || 'pending'
+  if (decision === 'pending') return lines.filter(i => ['approved', 'rejected'].includes(st(i)))
+  return lines.filter(i => st(i) !== decision)
+}
+
 // What the landlord was sent, as opposed to estimates.total, which drops
 // rejected lines as decisions come in. sent_total is stamped by the database
 // on every send; without it (a read that didn't select it) every live costed
