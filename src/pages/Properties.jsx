@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react'
+import { Fragment, useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { NO_INVOICE_REASONS } from '../components/property/MilestoneStrip'
@@ -12,6 +12,10 @@ import { ago } from '../components/home/JourneyPanels'
 import HomeMark from '../components/HomeMark'
 import ExploreLedger from '../components/explore/ExploreLedger'
 import { useExploreLedger } from '../components/explore/useExploreLedger'
+import Billboard from '../components/properties/Billboard'
+import { useBillboard } from '../components/properties/useBillboard'
+import { useFlip } from '../components/properties/useFlip'
+import { liveState, PIN_RANK, setupFrom, until, DAY, inr, isOpen } from '../utils/billboard'
 
 function fmtDate(str) {
   if (!str) return '—'
@@ -151,17 +155,25 @@ const PCOLS = [
   { key: 'type',      label: 'Type',       val: r => r.type || '' },
   { key: 'stage',     label: 'Stage',      val: (r, st) => st?.open_threads?.[0]?.stage_no ?? 99 },
   { key: 'age',       label: 'Waiting',    val: (r, st) => st ? st.age_days : -1 },
+  { key: 'money',     label: 'Spent / appr.', val: (r, st, b) => b ? Number(b.spent || 0) : -1 },
   { key: 'inspected', label: 'Inspected',  val: r => r.inspection_date || '' },
   { key: 'owner',     label: 'Owner',      val: r => r.owner || '' },
   { key: 'status',    label: 'Inspection', val: r => r.status || '' },
   { key: 'created',   label: 'Created',    val: r => r.property_created_at || '' },
 ]
-function PropTable({ rows, stageByPid, sort, setSort, onOpen, onArchive, onBin }) {
-  const col = PCOLS.find(c => c.key === sort.key) || PCOLS[5]
+function PropTable({ rows, stageByPid, sort, setSort, onOpen, onArchive, onBin, boardByPid, now }) {
+  const col = PCOLS.find(c => c.key === sort.key) || PCOLS.find(c => c.key === 'inspected')
+  // Live setups, then inspections in progress, then setups starting within
+  // 24 hours sit on top; everything else keeps the column sort below them.
   const sorted = [...rows].sort((a, b) => {
-    const A = col.val(a, stageByPid.get(String(a.pid))), B = col.val(b, stageByPid.get(String(b.pid)))
+    const A = col.val(a, stageByPid.get(String(a.pid)), boardByPid.get(String(a.pid))), B = col.val(b, stageByPid.get(String(b.pid)), boardByPid.get(String(b.pid)))
     return (A < B ? -1 : A > B ? 1 : 0) * (sort.dir === 'asc' ? 1 : -1)
-  })
+  }).map(r => ({ r, live: liveState(boardByPid.get(String(r.pid)), now) }))
+    .sort((a, b) => PIN_RANK[a.live] - PIN_RANK[b.live])
+  const anyPinned = sorted.some(x => x.live !== 'normal')
+  const groupOf = (x) => PIN_GROUP[x.live] || 'Everything else'
+  const bodyRef = useRef(null)
+  useFlip(bodyRef, sorted.map(x => `${x.r.pid}:${x.live}`).join())
   const th = { textAlign: 'left', padding: '9px 12px', fontSize: 10.5, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', fontFamily: MONO_T, cursor: 'pointer', whiteSpace: 'nowrap', userSelect: 'none' }
   const td = { padding: '9px 12px', borderTop: '1px solid var(--border, #2e3040)', whiteSpace: 'nowrap' }
   const iconBtn = { width: 30, height: 30, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', borderRadius: 7, border: '1px solid var(--border, #2e3040)', background: 'var(--bg-input, #252731)', color: 'var(--text-muted, #6b6d82)', cursor: 'pointer' }
@@ -172,7 +184,7 @@ function PropTable({ rows, stageByPid, sort, setSort, onOpen, onArchive, onBin }
         <thead>
           <tr style={{ background: 'var(--bg-input, #252731)' }}>
             {PCOLS.map(c => (
-              <th key={c.key} onClick={() => setSort(s => s.key === c.key ? { key: c.key, dir: s.dir === 'asc' ? 'desc' : 'asc' } : { key: c.key, dir: ['inspected', 'created', 'age'].includes(c.key) ? 'desc' : 'asc' })}
+              <th key={c.key} onClick={() => setSort(s => s.key === c.key ? { key: c.key, dir: s.dir === 'asc' ? 'desc' : 'asc' } : { key: c.key, dir: ['inspected', 'created', 'age', 'money'].includes(c.key) ? 'desc' : 'asc' })}
                 aria-sort={sort.key === c.key ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}
                 style={{ ...th, color: sort.key === c.key ? 'var(--accent, #c8963e)' : 'var(--text-muted, #6b6d82)' }}>
                 {c.label}{sort.key === c.key ? (sort.dir === 'asc' ? ' ↑' : ' ↓') : ''}
@@ -181,16 +193,26 @@ function PropTable({ rows, stageByPid, sort, setSort, onOpen, onArchive, onBin }
             <th style={{ ...th, cursor: 'default', width: 80 }} />
           </tr>
         </thead>
-        <tbody>
-          {sorted.map(r => {
+        <tbody ref={bodyRef}>
+          {sorted.map(({ r, live }, i) => {
             const st = stageByPid.get(String(r.pid))
+            const b = boardByPid.get(String(r.pid))
+            const group = groupOf(sorted[i])
+            const divider = anyPinned && (i === 0 || group !== groupOf(sorted[i - 1]))
             return (
-              <tr key={r.pid} className="p-row" onClick={() => onOpen(r.pid)} style={{ cursor: 'pointer' }}>
-                <td style={{ ...td, fontFamily: MONO_T, color: 'var(--accent, #c8963e)' }}>{r.pid}</td>
+              <Fragment key={r.pid}>
+              {divider && (
+                <tr className="pl-divider"><td colSpan={PCOLS.length + 1}>
+                  {group === 'Live now' && <span className="bb-dot" style={{ background: 'var(--green, #6f9a7e)', animation: 'bb-breathe 1.3s infinite' }} />}{group}
+                </td></tr>
+              )}
+              <tr data-flip={r.pid} className={`p-row${live !== 'normal' ? ` pl-${live}` : ''}`} onClick={() => onOpen(r.pid)} style={{ cursor: 'pointer' }}>
+                <td style={{ ...td, fontFamily: MONO_T, color: 'var(--accent, #c8963e)' }}>{live === 'soon' && <SetupRing b={b} now={now} />}{r.pid}</td>
                 <td style={{ ...td, maxWidth: 280, overflow: 'hidden', textOverflow: 'ellipsis' }} title={realName(r) || ''}>{realName(r) || <span style={{ color: 'var(--text-muted, #6b6d82)' }}>—</span>}</td>
                 <td style={{ ...td, color: 'var(--text-dim, #9394a8)' }}>{r.type ? titleCase(r.type) : '—'}</td>
                 <td style={{ ...td, color: 'var(--text-dim, #9394a8)' }}>
-                  {st ? <><span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: '50%', background: URG_DOT(st.urgency), marginRight: 7 }} />{st.stage_label}</> : <span style={{ color: 'var(--text-muted, #6b6d82)' }}>{r.paused ? 'paused · clean slate' : '—'}</span>}
+                  {live !== 'normal' && <LivePill live={live} b={b} now={now} />}
+                  {st ? <>{live === 'normal' && <span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: '50%', background: URG_DOT(st.urgency), marginRight: 7 }} />}{live === 'live' && b ? `${b.closed}/${b.items} items closed` : st.stage_label}</> : <span style={{ color: 'var(--text-muted, #6b6d82)' }}>{r.paused ? 'paused · clean slate' : '—'}</span>}
                   {r.invoice && (
                     <span title={`Final landlord invoice${r.invoice.issue_date ? ` dated ${fmtDate(r.invoice.issue_date)}` : ''} · ${r.invoice.status}`}
                       style={{ marginLeft: 8, padding: '1px 7px', borderRadius: 6, border: '1px solid rgba(111,154,126,0.5)', color: 'var(--green, #6f9a7e)', fontFamily: MONO_T, fontSize: 10.5, whiteSpace: 'nowrap' }}>invoiced</span>
@@ -201,6 +223,11 @@ function PropTable({ rows, stageByPid, sort, setSort, onOpen, onArchive, onBin }
                   )}
                 </td>
                 <td style={{ ...td, fontFamily: MONO_T, fontSize: 11.5, color: st?.urgency === 'overdue' ? 'var(--red, #b0645b)' : 'var(--text-dim, #9394a8)' }}>{st ? `${ago(st.since, st.age_days)}${st.blocked_on && st.blocked_on !== 'setup_ops' ? ` · ${st.blocked_on}` : ''}` : '—'}</td>
+                <td style={{ ...td, fontFamily: MONO_T, fontSize: 11.5, color: 'var(--text-dim, #9394a8)' }} title={b?.approved ? `${inr(b.spent)} paid out · ${inr(b.approved)} of approved estimate lines` : undefined}>
+                  {b && (Number(b.spent) || Number(b.approved))
+                    ? <><span style={Number(b.spent) > Number(b.approved || 0) && isOpen(b) ? { color: 'var(--red, #b0645b)', fontWeight: 700 } : undefined}>{inr(b.spent)}</span> / {b.approved ? inr(b.approved) : '—'}</>
+                    : '—'}
+                </td>
                 <td style={{ ...td, fontFamily: MONO_T, fontSize: 11.5 }}>{fmtDate(r.inspection_date)}</td>
                 <td style={{ ...td, color: 'var(--text-dim, #9394a8)' }} title={r.inspector && r.inspector !== r.owner ? `Inspected by ${r.inspector}` : undefined}>{r.owner || '—'}</td>
                 <td style={td}><StatusBadge status={r.status} /></td>
@@ -214,12 +241,26 @@ function PropTable({ rows, stageByPid, sort, setSort, onOpen, onArchive, onBin }
                   </span>
                 </td>
               </tr>
+              </Fragment>
             )
           })}
         </tbody>
       </table>
     </div>
   )
+}
+
+const PIN_GROUP = { live: 'Live now', insp: 'Live now', soon: 'Setup in the next 24 hours' }
+function SetupRing({ b, now }) {
+  const f = b && setupFrom(b)
+  if (!f) return null
+  return <span className="pl-ring" style={{ '--p': Math.max(0, Math.min(1, (f - now) / DAY)).toFixed(3) }} title={`Setup ${until(f - now)}, 9:00`} />
+}
+function LivePill({ live, b, now }) {
+  if (live === 'live') return <span className="pl-pill live"><i />LIVE · {b?.onsite || 0} ON SITE</span>
+  if (live === 'insp') return <span className="pl-pill insp"><i />INSPECTING</span>
+  if (live === 'soon') return <span className="pl-pill soon">SETUP {until(setupFrom(b) - now).toUpperCase()} · 9:00</span>
+  return null
 }
 
 // A PID is a number. A property kept under a name ("Canterbury Apartment")
@@ -249,6 +290,9 @@ export default function Properties() {
     })
   }, [])
   const [sort, setSort] = useState({ key: 'inspected', dir: 'desc' })
+  // The billboard's live read: setups, red flags, the journey and the week.
+  const board = useBillboard()
+  const boardByPid = useMemo(() => new Map(board.rows.map(r => [String(r.pid), r])), [board.rows])
   const [rows, setRows]             = useState([])
   const [loading, setLoading]       = useState(true)
   const [search, setSearch]         = useState('')
@@ -436,6 +480,12 @@ export default function Properties() {
   })
 
   const activeFilters = [monthF, inspectorF, typeF, statusF].filter(v => v !== 'all').length
+
+  // Phone cards pin the same way the table does: live, inspecting, setup within 24h.
+  const mobileRows = filtered.map(row => ({ row, live: liveState(boardByPid.get(String(row.pid)), board.now) }))
+    .sort((a, b) => PIN_RANK[a.live] - PIN_RANK[b.live])
+  const mobileListRef = useRef(null)
+  useFlip(mobileListRef, mobileRows.map(x => `${x.row.pid}:${x.live}`).join())
   function clearFilters() {
     setMonthF('all'); setInspectorF('all'); setTypeF('all'); setStatusF('all'); setSearch('')
   }
@@ -613,6 +663,7 @@ export default function Properties() {
         {view === 'explore' ? (
           <ExploreLedger listOnly unlinkedOnly allTime ledger={explore} setAllTime={() => {}} />
         ) : (<>
+        {view === 'pid' && <Billboard data={board} onOpen={(pid) => navigate(`/properties/${pid}`)} />}
         {/* Filters. Options and counts come from the properties actually on the
             list, so a month nobody inspected is never offered. */}
         {!loading && grouped.length > 0 && (
@@ -645,12 +696,12 @@ export default function Properties() {
             )}
           </div>
         ) : !isMobile ? (
-          <PropTable rows={filtered} stageByPid={stageByPid} sort={sort} setSort={setSort}
+          <PropTable rows={filtered} stageByPid={stageByPid} sort={sort} setSort={setSort} boardByPid={boardByPid} now={board.now}
             onOpen={(pid) => navigate(`/properties/${pid}`)} onArchive={setArchivePid} onBin={setConfirmPid} />
         ) : (
-          <div style={s.list}>
-            {filtered.map(row => (
-              <div key={row.pid} style={s.cardWrap}>
+          <div style={s.list} ref={mobileListRef}>
+            {mobileRows.map(({ row, live }) => (
+              <div key={row.pid} style={s.cardWrap} data-flip={row.pid}>
                 {/* Archive — sits left of the delete ×, in the order you'd
                     reach for them: put it away first, throw it out second. */}
                 <button
@@ -697,6 +748,7 @@ export default function Properties() {
 
                 <button
                   style={s.card}
+                  className={live !== 'normal' ? `pl-card pl-${live}` : undefined}
                   onClick={() => navigate(`/properties/${row.pid}`)}
                   onMouseEnter={e => {
                     e.currentTarget.style.borderColor = 'var(--accent, #c8963e)'
@@ -708,7 +760,8 @@ export default function Properties() {
                   }}
                 >
                   <div style={s.cardTop}>
-                    <div style={s.pidText}>PID {row.pid}</div>
+                    {live !== 'normal' && <div><LivePill live={live} b={boardByPid.get(String(row.pid))} now={board.now} /></div>}
+                    <div style={s.pidText}>{live === 'soon' && <SetupRing b={boardByPid.get(String(row.pid))} now={board.now} />}PID {row.pid}</div>
                     {/* The name sits with the PID rather than replacing it:
                         staff say "two six six" to each other, and the estate
                         sheet says Saikrupa. One line each, and nothing at all
