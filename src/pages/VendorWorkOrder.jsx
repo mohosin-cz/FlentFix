@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo, useCallback } from 'react'
 import { useParams } from 'react-router-dom'
+import { createPortal } from 'react-dom'
 import { LineageToggle } from '../components/LineageStrip'
 import { useHashScroll } from '../hooks/useHashScroll'
 import { supabase } from '../lib/supabase'
@@ -65,10 +66,43 @@ function QueuedMark({ op }) {
   )
 }
 
+// Full-screen view of an item photo. Tap outside, ×, or Esc closes. "Open full
+// size" hands the original to the browser so a vendor can pinch-zoom into it —
+// the overlay itself stays simple rather than reimplementing gestures.
+function PhotoViewer({ url, caption, onClose }) {
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === 'Escape') onClose() }
+    document.addEventListener('keydown', onKey)
+    const prev = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => { document.removeEventListener('keydown', onKey); document.body.style.overflow = prev }
+  }, [onClose])
+
+  return createPortal(
+    <div role="dialog" aria-modal="true" aria-label="Photo" onClick={onClose}
+      style={{ position: 'fixed', inset: 0, zIndex: 9900, background: 'rgba(0,0,0,0.94)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 'calc(56px + env(safe-area-inset-top)) 10px calc(70px + env(safe-area-inset-bottom))', boxSizing: 'border-box' }}>
+      <button type="button" onClick={onClose} aria-label="Close photo"
+        style={{ position: 'fixed', top: 'calc(12px + env(safe-area-inset-top))', right: 12, width: 44, height: 44, borderRadius: '50%', background: 'rgba(255,255,255,0.16)', border: 'none', color: '#fff', fontSize: 24, lineHeight: 1, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>×</button>
+      <img src={url} alt={caption || ''} onClick={(e) => e.stopPropagation()}
+        style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', borderRadius: 6, display: 'block' }} />
+      <div onClick={(e) => e.stopPropagation()}
+        style={{ position: 'fixed', left: 0, right: 0, bottom: 0, padding: '10px 14px calc(14px + env(safe-area-inset-bottom))', display: 'flex', alignItems: 'center', gap: 12, justifyContent: 'space-between', background: 'linear-gradient(transparent, rgba(0,0,0,0.85))' }}>
+        <span style={{ flex: 1, minWidth: 0, fontSize: 13, color: '#ddd', fontFamily: SANS, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{caption}</span>
+        <a href={url} target="_blank" rel="noopener noreferrer"
+          style={{ flexShrink: 0, minHeight: 40, padding: '0 14px', display: 'flex', alignItems: 'center', borderRadius: 8, border: '1px solid rgba(255,255,255,0.4)', color: '#fff', fontSize: 12.5, fontFamily: MONO, textDecoration: 'none' }}>
+          Open full size
+        </a>
+      </div>
+    </div>,
+    document.body,
+  )
+}
+
 function ItemCard({ item, index, busy, error, onDone, onUndo, closed, token, queuedOp }) {
   const [noteOpen, setNoteOpen] = useState(false)
   const [note, setNote] = useState('')
   const [photoOpen, setPhotoOpen] = useState(false)
+  const [viewerOpen, setViewerOpen] = useState(false)
   const done = !isOpen(item)
   const sentBack = item.status === 'disputed'
 
@@ -100,8 +134,14 @@ function ItemCard({ item, index, busy, error, onDone, onUndo, closed, token, que
             megabytes on the 4G this page is read over. */}
         {item.photo_path && (
           photoOpen ? (
-            <img src={item.photo_path} alt="" loading="lazy" decoding="async"
-              style={{ width: 92, height: 92, objectFit: 'cover', borderRadius: 9, flexShrink: 0, border: '1px solid var(--border, #2e3040)', background: 'var(--bg-input, #252731)' }} />
+            <button type="button" onClick={() => setViewerOpen(true)} aria-label="View photo full screen"
+              style={{ padding: 0, border: 'none', background: 'none', flexShrink: 0, cursor: 'zoom-in', WebkitTapHighlightColor: 'transparent', touchAction: 'manipulation', position: 'relative' }}>
+              <img src={item.photo_path} alt="" loading="lazy" decoding="async"
+                style={{ display: 'block', width: 92, height: 92, objectFit: 'cover', borderRadius: 9, border: '1px solid var(--border, #2e3040)', background: 'var(--bg-input, #252731)' }} />
+              <span aria-hidden="true" style={{ position: 'absolute', right: 5, bottom: 5, width: 22, height: 22, borderRadius: 6, background: 'rgba(0,0,0,0.6)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" /></svg>
+              </span>
+            </button>
           ) : (
             <button type="button" onClick={() => setPhotoOpen(true)} aria-label="Load photo"
               style={{ width: 62, height: 62, flexShrink: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 3, borderRadius: 9, border: '1px solid var(--border, #2e3040)', background: 'var(--bg-input, #252731)', color: 'var(--text-muted, #6b6d82)', cursor: 'pointer', WebkitTapHighlightColor: 'transparent', touchAction: 'manipulation' }}>
@@ -113,6 +153,10 @@ function ItemCard({ item, index, busy, error, onDone, onUndo, closed, token, que
           )
         )}
       </div>
+
+      {viewerOpen && item.photo_path && (
+        <PhotoViewer url={item.photo_path} caption={item.description} onClose={() => setViewerOpen(false)} />
+      )}
 
       {/* What they have to buy or carry — the reason this page is read before leaving. */}
       {item.material && (
