@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from 'react'
+import { Fragment, useState, useEffect, useMemo, useCallback } from 'react'
 import { useParams } from 'react-router-dom'
 import { createPortal } from 'react-dom'
 import { LineageToggle } from '../components/LineageStrip'
@@ -98,6 +98,26 @@ function PhotoViewer({ url, caption, onClose }) {
   )
 }
 
+// Everything the estimate line says about this item, minus money. The snapshot
+// on the work order kept only the issue text ("Needs replacement"); wo_fetch
+// now sends the line's own name, room, work, material and notes alongside.
+function itemDetail(item) {
+  const clean = (v) => String(v ?? '').trim()
+  const same = (a, b) => clean(a).toLowerCase() === clean(b).toLowerCase()
+  const name = clean(item.item_name)
+  const issue = clean(item.description) || clean(item.issue) || name || 'Untitled item'
+  const action = clean(item.action) || clean(item.fix_type)
+  const cut = action.indexOf(':')
+  const verb = cut >= 0 ? action.slice(0, cut).trim() : action
+  const work = cut >= 0 ? action.slice(cut + 1).trim() : ''
+  const facts = []
+  if (item.section && !same(item.section, item.area)) facts.push(['In', clean(item.section)])
+  if (work && !same(work, issue)) facts.push(['Work', work])
+  if (clean(item.material)) facts.push(['Material', clean(item.material)])
+  if (clean(item.notes) && !same(item.notes, issue)) facts.push(['Note', clean(item.notes)])
+  return { name: same(name, issue) ? '' : name, issue, verb, facts }
+}
+
 function ItemCard({ item, index, busy, error, onDone, onUndo, closed, token, queuedOp }) {
   const [noteOpen, setNoteOpen] = useState(false)
   const [note, setNote] = useState('')
@@ -105,6 +125,7 @@ function ItemCard({ item, index, busy, error, onDone, onUndo, closed, token, que
   const [viewerOpen, setViewerOpen] = useState(false)
   const done = !isOpen(item)
   const sentBack = item.status === 'disputed'
+  const d = itemDetail(item)
 
   return (
     <li id={`wo-item-${item.id}`} style={{
@@ -118,10 +139,23 @@ function ItemCard({ item, index, busy, error, onDone, onUndo, closed, token, que
       <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
         <span style={{ fontSize: 11, color: 'var(--text-muted, #6b6d82)', fontFamily: MONO, minWidth: 22, flexShrink: 0, paddingTop: 2 }}>{index}</span>
         <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ fontSize: 15, lineHeight: 1.45, wordBreak: 'break-word', textDecoration: done ? 'line-through' : 'none' }}>{item.description}</div>
+          {d.name && (
+            <div style={{ fontSize: 15, fontWeight: 650, lineHeight: 1.35, wordBreak: 'break-word', textDecoration: done ? 'line-through' : 'none' }}>{d.name}</div>
+          )}
+          <div style={{ fontSize: d.name ? 14 : 15, lineHeight: 1.45, wordBreak: 'break-word', color: d.name ? 'var(--text-dim, #c4c5d4)' : undefined, textDecoration: done && !d.name ? 'line-through' : 'none' }}>{d.issue}</div>
+          {d.facts.length > 0 && (
+            <dl style={{ margin: '7px 0 0', display: 'grid', gridTemplateColumns: 'auto 1fr', columnGap: 10, rowGap: 3, fontSize: 13, lineHeight: 1.4 }}>
+              {d.facts.map(([k, v]) => (
+                <Fragment key={k}>
+                  <dt style={{ color: 'var(--text-muted, #6b6d82)', fontFamily: MONO, fontSize: 10.5, textTransform: 'uppercase', letterSpacing: '0.05em', paddingTop: 2 }}>{k}</dt>
+                  <dd style={{ margin: 0, wordBreak: 'break-word' }}>{v}</dd>
+                </Fragment>
+              ))}
+            </dl>
+          )}
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 7 }}>
-            {item.fix_type && (
-              <span style={{ fontSize: 10.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-dim, #9394a8)', border: '1px solid var(--border, #2e3040)', borderRadius: 6, padding: '3px 9px', fontFamily: MONO }}>{item.fix_type}</span>
+            {d.verb && (
+              <span style={{ fontSize: 10.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-dim, #9394a8)', border: '1px solid var(--border, #2e3040)', borderRadius: 6, padding: '3px 9px', fontFamily: MONO }}>{d.verb}</span>
             )}
             {item.quantity != null && (
               <span style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--text-dim, #9394a8)', border: '1px solid var(--border, #2e3040)', borderRadius: 6, padding: '3px 9px', fontFamily: MONO }}>QTY {item.quantity}</span>
@@ -155,7 +189,7 @@ function ItemCard({ item, index, busy, error, onDone, onUndo, closed, token, que
       </div>
 
       {viewerOpen && item.photo_path && (
-        <PhotoViewer url={item.photo_path} caption={item.description} onClose={() => setViewerOpen(false)} />
+        <PhotoViewer url={item.photo_path} caption={d.name ? `${d.name} — ${d.issue}` : d.issue} onClose={() => setViewerOpen(false)} />
       )}
 
       {/* What they have to buy or carry — the reason this page is read before leaving. */}
