@@ -12,6 +12,8 @@ import VendorWorkOrder from './VendorWorkOrder'
 import { InstallBanner, InstallRow } from '../components/vendor/InstallApp'
 import SitePicker from '../components/attend/SitePicker'
 import SiteMove from '../components/attend/SiteMove'
+import { PushBanner, PushRow } from '../components/vendor/PushNotify'
+import { syncPush } from '../utils/attendPush'
 
 const TOKEN_KEY = 'flent_attend_token'
 const avatarUrl = (path) => {
@@ -395,10 +397,38 @@ export default function Attend() {
     setEditReq(Array.isArray(data) ? (data[0] || null) : (data || null))
   }, [])
 
+  // A notification tap lands here as /attend?tab=…&wo=…. Read it once, go
+  // there, and clear it from the address so a refresh starts on Time again.
+  const openDeepLink = useCallback((href) => {
+    let u
+    try { u = new URL(href, window.location.origin) } catch { return false }
+    const t = u.searchParams.get('tab')
+    if (!t || !PORTAL_TABS.some(x => x.key === t)) return false
+    setTab(t)
+    const wo = u.searchParams.get('wo')
+    setOpenWo(t === 'wo' && wo ? { token: wo } : null)
+    if (t === 'wo') loadWorkOrders()
+    if (t === 'leave') loadLeave()
+    return true
+  }, [loadWorkOrders, loadLeave])
+
   const enterPortal = useCallback(async (v) => {
     setVendor(v); setTab('time'); setStep('portal')
     loadHistory(); loadProfile(); loadEditStatus(); loadBreaks(); loadWorkOrders(); loadLeave(); captureLocation()
-  }, [captureLocation, loadHistory, loadProfile, loadEditStatus, loadBreaks, loadWorkOrders, loadLeave])
+    syncPush(tokenRef.current)
+    if (window.location.search && openDeepLink(window.location.href)) {
+      window.history.replaceState(null, '', window.location.pathname)
+    }
+  }, [openDeepLink, captureLocation, loadHistory, loadProfile, loadEditStatus, loadBreaks, loadWorkOrders, loadLeave])
+
+  // The portal was already open when a notification was tapped: the service
+  // worker focuses it and says where to go, rather than reloading it.
+  useEffect(() => {
+    if (step !== 'portal' || !('serviceWorker' in navigator)) return
+    const onMsg = (e) => { if (e.data && e.data.type === 'flent:open') openDeepLink(e.data.url) }
+    navigator.serviceWorker.addEventListener('message', onMsg)
+    return () => navigator.serviceWorker.removeEventListener('message', onMsg)
+  }, [step, openDeepLink])
 
   const isGranted = editReq && editReq.status === 'granted' && editReq.expires_at && new Date(editReq.expires_at).getTime() > nowTs
   const minsLeft = editReq && editReq.expires_at ? Math.max(0, Math.ceil((new Date(editReq.expires_at).getTime() - nowTs) / 60000)) : 0
@@ -911,6 +941,7 @@ export default function Attend() {
             )}
 
             <InstallBanner />
+            <PushBanner token={tokenRef.current} />
 
             <PCard title="Attendance history">
               {history == null ? (
@@ -1103,6 +1134,7 @@ export default function Attend() {
                 <PRow label="Licence">{profile.dl_number ? `${profile.dl_number}${profile.dl_expiry ? ` · exp ${fmtDate(profile.dl_expiry)}` : ''}` : '—'}</PRow>
               </PCard>
               <InstallRow />
+              <PushRow token={tokenRef.current} />
             </>}
           </> : <div style={{ padding: '30px 0', textAlign: 'center', fontSize: 12, color: 'var(--text-muted, #6b6d82)', fontFamily: 'var(--font-mono, monospace)' }}>Loading profile…</div>)}
 
