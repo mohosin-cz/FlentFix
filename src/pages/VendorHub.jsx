@@ -11,6 +11,7 @@ import AttendanceTab from './vendors/AttendanceTab'
 import PayrollTab from './vendors/PayrollTab'
 import AssetsTab from './vendors/AssetsTab'
 import LeaveTab from './vendors/LeaveTab'
+import NotifyTab from './vendors/NotifyTab'
 import HomeMark from '../components/HomeMark'
 
 // Tab registry — new tabs slot in here with their own component; the shell does
@@ -21,6 +22,7 @@ const TABS = [
   { key: 'leave',      label: 'Leave',      Comp: LeaveTab },
   { key: 'payroll',    label: 'Payroll',    Comp: PayrollTab },
   { key: 'assets',     label: 'Assets',     Comp: AssetsTab },
+  { key: 'notify',     label: 'Notifications', Comp: NotifyTab },
   { key: 'exit',       label: 'Exit',       Comp: null },
 ]
 
