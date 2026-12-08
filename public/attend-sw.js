@@ -14,7 +14,7 @@
 // or replay out of one — a punch served from cache is a lie about where
 // somebody was. Those requests are left completely alone.
 
-const CACHE = 'flent-attend-v2'
+const CACHE = 'flent-attend-v3'
 
 // The shell, never the data. '/attend' is the document itself (Vercel rewrites
 // it to attend.html); the icons are what the splash screen draws.
@@ -78,3 +78,42 @@ self.addEventListener('fetch', (event) => {
     }
   })())
 })
+
+// ── push notifications ──────────────────────────────────────────────────────
+// Sent by the vendor-push edge function. The payload is { title, body, url,
+// tag, kind }; url is a portal deep link such as /attend?tab=wo&wo=<token>.
+self.addEventListener('push', (event) => {
+  let d = {}
+  try { d = event.data ? event.data.json() : {} } catch { d = { body: event.data && event.data.text() } }
+  const title = d.title || 'Flent'
+  event.waitUntil(self.registration.showNotification(title, {
+    body: d.body || '',
+    icon: '/icon-192.png',
+    badge: '/icon-192.png',
+    tag: d.tag || undefined,
+    renotify: !!d.tag,
+    data: { url: d.url || '/attend' },
+  }))
+})
+
+// Tapping a notification lands on the screen it is about. An open portal is
+// brought forward and told where to go (no reload, so nothing in progress is
+// lost); otherwise the portal opens at the deep link.
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close()
+  const url = (event.notification.data && event.notification.data.url) || '/attend'
+  event.waitUntil((async () => {
+    const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+    const portal = wins.find(w => new URL(w.url).pathname.startsWith('/attend'))
+    if (portal) {
+      await portal.focus()
+      portal.postMessage({ type: 'flent:open', url })
+      return
+    }
+    await self.clients.openWindow(url)
+  })())
+})
+
+// The push service rotated this device's subscription. Re-subscribing needs
+// the vendor's session, which only the page has, so the page re-registers on
+// its next open (see attendPush.js) — nothing more to do here.
