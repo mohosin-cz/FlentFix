@@ -179,23 +179,34 @@
 
 /* ════════ the list's live states (table rows and phone cards) ════════ */
 @keyframes bb-breathe { 0%, 100% { transform: scale(.7); opacity: .6; } 50% { transform: scale(1.15); opacity: 1; } }
-@keyframes bb-stripes { to { background-position: 22.6px 100%, 0 0; } }
+/* live setup: a light that travels along the row's bottom edge, with a soft glow
+   trailing it across the row — reads as "work moving", not hazard tape */
+@keyframes bb-live { 0% { background-position: -40% 100%, 0 100%, -80% 0, 0 0; } 75%, 100% { background-position: 140% 100%, 0 100%, 180% 0, 0 0; } }
 @keyframes bb-sweep { 0% { background-position: -60% 0, 0 0; } 45%, 100% { background-position: 160% 0, 0 0; } }
 @keyframes bb-scan { from { background-position: 0 0%, 0 0; } to { background-position: 0 100%, 0 0; } }
 @keyframes bb-radar { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--bb-blue, #7795c4) 80%, transparent); } 100% { box-shadow: 0 0 0 8px transparent; } }
 @keyframes bb-enter { from { opacity: 0; transform: translateY(-8px); } }
 
 .pl-live { --bb-c: var(--green, #6f9a7e);
-  background: repeating-linear-gradient(-45deg, var(--green, #6f9a7e) 0 8px, transparent 8px 16px) 0 100% / 22.6px 3px repeat-x,
-              linear-gradient(90deg, color-mix(in srgb, var(--green, #6f9a7e) 16%, var(--bg-panel, #1e2028)), var(--bg-panel, #1e2028) 70%) !important;
-  animation: bb-stripes .8s linear infinite; }
+  background-image: linear-gradient(90deg, transparent, var(--green, #6f9a7e) 40%, color-mix(in srgb, var(--green, #6f9a7e) 45%, white) 50%, var(--green, #6f9a7e) 60%, transparent),
+                    linear-gradient(90deg, color-mix(in srgb, var(--green, #6f9a7e) 55%, transparent), color-mix(in srgb, var(--green, #6f9a7e) 15%, transparent)),
+                    linear-gradient(90deg, transparent, color-mix(in srgb, var(--green, #6f9a7e) 22%, transparent), transparent),
+                    linear-gradient(90deg, color-mix(in srgb, var(--green, #6f9a7e) 16%, var(--bg-panel, #1e2028)), var(--bg-panel, #1e2028) 70%) !important;
+  background-size: 22% 3px, 100% 3px, 35% 100%, 100% 100% !important;
+  background-repeat: no-repeat !important;
+  background-position: -40% 100%, 0 100%, -80% 0, 0 0; /* not !important: the animation moves it */
+  animation: bb-live 3.6s cubic-bezier(.45,.05,.35,1) infinite; }
 .pl-soon { --bb-c: var(--accent, #c8963e);
-  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--accent, #c8963e) 20%, transparent), transparent) -60% 0 / 30% 100% no-repeat,
-              linear-gradient(90deg, color-mix(in srgb, var(--accent, #c8963e) 11%, var(--bg-panel, #1e2028)), var(--bg-panel, #1e2028) 65%) !important;
+  background-image: linear-gradient(90deg, transparent, color-mix(in srgb, var(--accent, #c8963e) 20%, transparent), transparent),
+                    linear-gradient(90deg, color-mix(in srgb, var(--accent, #c8963e) 11%, var(--bg-panel, #1e2028)), var(--bg-panel, #1e2028) 65%) !important;
+  background-size: 30% 100%, 100% 100% !important; background-repeat: no-repeat !important;
+  background-position: -60% 0, 0 0;
   animation: bb-sweep 4.5s ease-in-out infinite; }
 .pl-insp { --bb-c: var(--bb-blue, #7795c4);
-  background: linear-gradient(180deg, transparent 47%, var(--bb-blue, #7795c4) 50%, transparent 53%) 0 0 / 100% 300% no-repeat,
-              linear-gradient(90deg, color-mix(in srgb, var(--bb-blue, #7795c4) 13%, var(--bg-panel, #1e2028)), var(--bg-panel, #1e2028) 65%) !important;
+  background-image: linear-gradient(180deg, transparent 47%, var(--bb-blue, #7795c4) 50%, transparent 53%),
+                    linear-gradient(90deg, color-mix(in srgb, var(--bb-blue, #7795c4) 13%, var(--bg-panel, #1e2028)), var(--bg-panel, #1e2028) 65%) !important;
+  background-size: 100% 300%, 100% 100% !important; background-repeat: no-repeat !important;
+  background-position: 0 0%, 0 0;
   animation: bb-scan 2.6s ease-in-out infinite alternate; }
 tr.pl-live > td:first-child, tr.pl-soon > td:first-child, tr.pl-insp > td:first-child { box-shadow: inset 3px 0 0 var(--bb-c); }
 .pl-card.pl-live, .pl-card.pl-soon, .pl-card.pl-insp { box-shadow: inset 3px 0 0 var(--bb-c) !important; border-style: solid !important; border-color: color-mix(in srgb, var(--bb-c) 45%, transparent) !important; }
