@@ -12,7 +12,14 @@
 // page reloads once on controllerchange (src/offline/sw-register.js) — the
 // same three moves the portal makes, so a deploy still lands.
 
-const CACHE = 'pulse-app-v1'
+const CACHE = 'pulse-app-v2'  // v2: drops caches poisoned with HTML-as-JS
+
+// A missing /assets/ file is answered by vercel.json's catch-all rewrite with
+// index.html and a 200. Cached under the asset's name, that HTML is served
+// cache-first forever and the app never boots (a blank screen, no error) —
+// it happened on 2026-12-09. Only keep a build file if it really is one.
+const isHtml = (res) => (res.headers.get('content-type') || '').includes('text/html')
+
 
 // The shell, never the data. '/' is the document (every in-app route is a
 // client-side route served from index.html); the rest is what the manifest
@@ -60,14 +67,15 @@ self.addEventListener('fetch', (event) => {
 
     if (immutable) {
       const hit = await cache.match(req)
-      if (hit) return hit
+      if (hit && !isHtml(hit)) return hit
+      if (hit) await cache.delete(req)
     }
 
     try {
       const res = await fetch(req)
       // Only full, same-origin successes are worth keeping. A 404 or an
       // opaque response cached here would outlive the outage that produced it.
-      if (res && res.ok && res.type === 'basic') cache.put(key, res.clone())
+      if (res && res.ok && res.type === 'basic' && !(immutable && isHtml(res))) cache.put(key, res.clone())
       return res
     } catch (err) {
       const hit = await cache.match(key)

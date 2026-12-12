@@ -14,7 +14,14 @@
 // or replay out of one — a punch served from cache is a lie about where
 // somebody was. Those requests are left completely alone.
 
-const CACHE = 'flent-attend-v3'
+const CACHE = 'flent-attend-v4'  // v4: drops caches poisoned with HTML-as-JS
+
+// A missing /assets/ file is answered by vercel.json's catch-all rewrite with
+// index.html and a 200. Cached under the asset's name, that HTML is served
+// cache-first forever and the app never boots (a blank screen, no error) —
+// it happened on 2026-12-09. Only keep a build file if it really is one.
+const isHtml = (res) => (res.headers.get('content-type') || '').includes('text/html')
+
 
 // The shell, never the data. '/attend' is the document itself (Vercel rewrites
 // it to attend.html); the icons are what the splash screen draws.
@@ -62,14 +69,15 @@ self.addEventListener('fetch', (event) => {
 
     if (immutable) {
       const hit = await cache.match(req)
-      if (hit) return hit
+      if (hit && !isHtml(hit)) return hit
+      if (hit) await cache.delete(req)
     }
 
     try {
       const res = await fetch(req)
       // Only full, same-origin successes are worth keeping. An opaque or 404
       // response cached here would outlive the outage that produced it.
-      if (res && res.ok && res.type === 'basic') cache.put(key, res.clone())
+      if (res && res.ok && res.type === 'basic' && !(immutable && isHtml(res))) cache.put(key, res.clone())
       return res
     } catch (err) {
       const hit = await cache.match(key)
