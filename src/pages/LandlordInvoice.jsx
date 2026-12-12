@@ -1201,7 +1201,8 @@ export default function LandlordInvoice() {
                 <span style={{ color: '#666' }}>Subtotal</span>
                 <span style={{ fontFamily: MONO }}>₹{fmt(subtotal)}</span>
               </div>
-              {Number(taxRate) > 0 && (
+              {/* While editing the row always shows, so a 0% invoice can get its GST back */}
+              {(editing || Number(taxRate) > 0) && (
                 <div style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0', fontSize: 13 }}>
                   <span style={{ color: '#666', display: 'flex', alignItems: 'center', gap: 6 }}>
                     GST
@@ -1233,7 +1234,10 @@ export default function LandlordInvoice() {
         <div style={{ padding: isMobile ? '18px 18px 28px' : '20px 48px 32px', borderTop: '1px solid #e8e8e8', background: '#fafafa' }}>
           <div style={{ fontSize: 9, fontWeight: 700, letterSpacing: '0.14em', textTransform: 'uppercase', color: '#999', marginBottom: 8 }}>Terms & Conditions</div>
           <div style={{ fontSize: 12, color: '#888', lineHeight: 1.8 }}>
-            All amounts in INR. GST included where applicable.
+            {/* Follows the invoice's own rate, so the terms never contradict the totals above */}
+            {Number(taxRate) > 0
+              ? `All amounts in INR. Prices are exclusive of GST; GST at ${Number(taxRate)}% is added to the subtotal above.`
+              : 'All amounts in INR. No GST has been charged on this invoice.'}
           </div>
           <div style={{ marginTop: 24, textAlign: 'center', fontSize: 13, color: '#aaa' }}>
             Thank you for your trust in Flent. 🏠
