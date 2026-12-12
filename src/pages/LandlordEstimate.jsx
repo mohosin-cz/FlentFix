@@ -559,6 +559,11 @@ function addDays(str, days) {
 function fmt(n) { return (n || 0).toLocaleString('en-IN') }
 function titleCase(str) { return (str || '').replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()) }
 // On-actuals lines carry an assumed figure and count like any other; only
+// The GST line is for estimates made from 12 Dec 2026 on. Older ones keep
+// exactly what the landlord was shown (and, if final, approved).
+const GST_NOTE_FROM = '2026-12-12T00:00:00+05:30'
+const showGstNote = (est) => !!est?.created_at && new Date(est.created_at) >= new Date(GST_NOTE_FROM)
+
 // nil lines have no total.
 function itemTotal(item) {
   if (costKind(item.cost_type) === 'nil') return null
@@ -1348,8 +1353,13 @@ export default function LandlordEstimate() {
         <div className="le-notes-card">
           <span className="le-notes-label">Notes &amp; Terms</span>
           <div className="le-notes-body">
-            {estimate?.notes || '[ Notes and terms will appear here ]'}
+            {estimate?.notes || (!showGstNote(estimate) && '[ Notes and terms will appear here ]')}
           </div>
+          {showGstNote(estimate) && (
+            <div className="le-notes-body" style={{ marginTop: estimate?.notes ? 10 : 0 }}>
+              All prices are excluding GST. GST will be added in the invoice.
+            </div>
+          )}
         </div>
 
       </div>
