@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
 import { DraftMessageButton } from '../comms/DraftMessage'
 import { readDraftProgress } from '../../utils/draftProgress'
+import NewProperties from './NewProperties'
 
 // My desk — the top of Home, tailored to the person signed in (or, for an
 // admin, whoever they choose to view as). Everything comes from two reads:
@@ -186,6 +187,8 @@ export default function MyDesk({ home, desk, viewing, onPickView, onChanged }) {
         </div>
 
         <div className="dk-col">
+          {/* the same card as the admin Team view — every Pulse user sees new properties from the Holy Grail */}
+          <NewProperties />
           <SinceFeed feed={d.feed} since={d.since} navigate={navigate} />
           <WaitingOnSupply rows={(home.rows || []).filter(r => r.is_prospect && r.stage_code === 'explore_decision' && (d.is_admin && !viewing ? true : (r.owner_email || '').toLowerCase() === d.me))} navigate={navigate} />
           <Verify groups={d.verify} navigate={navigate} onChanged={onChanged} readOnly={!!viewing} />
