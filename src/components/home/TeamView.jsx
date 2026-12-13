@@ -40,8 +40,10 @@ const CSS = `
 .tv-btn{min-height:32px;padding:0 11px;border-radius:8px;font-family:var(--font-nav, Urbanist, Poppins, sans-serif);font-size:11.5px;font-weight:700;white-space:nowrap;cursor:pointer;border:1px solid var(--border,#2e3040);background:var(--bg-input,#252731);color:var(--text-dim,#9394a8)}
 .tv-na-list{display:none}
 @media (max-width:1100px){.tv-grid{grid-template-columns:minmax(0,1fr)}}
+.tv-na-icon{width:28px;height:28px;display:inline-flex;align-items:center;justify-content:center;border-radius:8px;border:1px solid var(--border,#2e3040);background:transparent;color:var(--text-muted,#6b6d82);cursor:pointer;padding:0}
+.tv-na-icon:hover{color:var(--accent,#c8963e);border-color:var(--accent,#c8963e)}
 .tv-na-q{width:118px;height:30px;padding:0 24px 0 9px;border-radius:8px;background:var(--bg-input,#252731);color:var(--text,#e8e8f0);font-size:12.5px;font-family:inherit;outline:none}
-@media (max-width:720px){.tv-na-table{display:none}.tv-na-list{display:block}.tv-na-q{width:132px;height:36px;font-size:16px}}
+@media (max-width:720px){.tv-na-table{display:none}.tv-na-list{display:block}.tv-na-q{width:132px;height:36px;font-size:16px}.tv-na-icon{width:36px;height:36px}}
 @media (max-width:720px){
   .tv{padding:12px 12px 4px}
   .tv-strip{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:minmax(128px,1fr);overflow-x:auto;padding-bottom:4px}
@@ -77,15 +79,16 @@ const Scroll = ({ children }) => <div style={{ overflowX: 'auto' }}>{children}</
 
 // ── New in the Holy Grail ──────────────────────────────────────────────────
 // Every PID added to the sheet's Properties tab, newest first, with its key
-// handover and rent start dates. A property leaves the card on its rent start
-// date (one with no rent date yet stays for 30 days after it appeared); the
-// small search finds any PID in the sheet, gone or not. The Apps Script (scripts/holy-grail-sync.gs)
+// handover and rent start dates. Only recent additions (first seen in the last
+// 30 days), newest on top, and only until their rent starts — on the rent start
+// date a property leaves the card. The search icon in the corner finds any PID
+// in the sheet, on the card or not. The Apps Script (scripts/holy-grail-sync.gs)
 // sends the whole tab every 5 minutes and Pulse marks a PID new the first time
 // it sees it (sheet_properties.first_seen_at), so nothing added is skipped even
 // when a run fails. The header says how fresh that is and goes amber if the
 // sync has stopped.
 const SHEET_STALE_MIN = 20
-const NO_RENT_DATE_DAYS = 30
+const RECENT_DAYS = 30
 const MAX_HITS = 8
 const dShort = (d) => d ? new Date(d + 'T00:00:00+05:30').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }) : null
 function rel(d) {
@@ -104,6 +107,8 @@ function SheetDate({ d }) {
 function SheetAdditions() {
   const [st, setSt] = useState({ loading: true, error: null, rows: [], inPulse: new Set(), live: null, csv: null, now: 0, today: '' })
   const [q, setQ] = useState('')
+  const [searching, setSearching] = useState(false)
+  const closeSearch = () => { setQ(''); setSearching(false) }
 
   const load = useCallback(async () => {
     const [sp, live, csv] = await Promise.all([
@@ -137,17 +142,19 @@ function SheetAdditions() {
       : { tone: C.muted, text: `from the Holy Grail · checked ${ago(st.live.ran_at)}` }
 
   const week = st.now - 7 * 864e5
-  // on the card until the rent starts; no rent date yet → stays a month after it appeared
-  const upcoming = st.rows.filter(r => r.rent_start_date
-    ? r.rent_start_date > st.today
-    : new Date(r.first_seen_at).getTime() >= st.now - NO_RENT_DATE_DAYS * 864e5)
+  // recently added AND rent not started yet (no rent date yet counts as not started);
+  // rows already arrive newest first
+  const upcoming = st.rows.filter(r =>
+    new Date(r.first_seen_at).getTime() >= st.now - RECENT_DAYS * 864e5 &&
+    (!r.rent_start_date || r.rent_start_date > st.today))
   const fresh = upcoming.filter(r => new Date(r.first_seen_at).getTime() >= week).length
   const needle = q.trim().toLowerCase()
-  // search covers the whole sheet; an exact PID comes first
-  const hits = needle ? st.rows
-    .filter(r => `${r.pid} ${r.property_name || ''} ${r.landlord_name || ''}`.toLowerCase().includes(needle))
-    .sort((a, b) => (b.pid === needle) - (a.pid === needle) || Number(b.pid) - Number(a.pid))
-    .slice(0, MAX_HITS) : null
+  // search covers the whole sheet. A number is a PID: that exact PID, else PIDs
+  // starting with it; words match the property or landlord name.
+  const hits = !needle ? null : (/^\d+$/.test(needle)
+    ? (st.rows.filter(r => r.pid === needle).length ? st.rows.filter(r => r.pid === needle) : st.rows.filter(r => r.pid.startsWith(needle)))
+    : st.rows.filter(r => `${r.property_name || ''} ${r.landlord_name || ''}`.toLowerCase().includes(needle))
+  ).sort((a, b) => Number(b.pid) - Number(a.pid)).slice(0, MAX_HITS)
   const shown = hits || upcoming
   const started = (r) => r.rent_start_date && r.rent_start_date <= st.today
   const subLine = (r, inPulse) => [
@@ -159,21 +166,25 @@ function SheetAdditions() {
   ].filter(Boolean)
 
   return (
-    <Panel title={<>New properties{!st.loading && <span style={{ marginLeft: 8, fontSize: 11, fontWeight: 700, color: C.dim }}>{upcoming.length} till rent start</span>}{fresh > 0 && <span style={{ marginLeft: 8, fontSize: 11, fontWeight: 700, color: M.green }}>{fresh} this week</span>}</>}
+    <Panel title={<>New properties{!st.loading && <span style={{ marginLeft: 8, fontSize: 11, fontWeight: 700, color: C.dim }}>{upcoming.length} until rent start</span>}{fresh > 0 && <span style={{ marginLeft: 8, fontSize: 11, fontWeight: 700, color: M.green }}>{fresh} this week</span>}</>}
       meta={<span style={{ color: health.tone }}>{health.text}</span>}
-      action={st.rows.length > 0 && (
+      action={st.rows.length > 0 && (searching ? (
         <span style={{ position: 'relative', display: 'inline-flex', alignItems: 'center' }}>
-          <input value={q} onChange={e => setQ(e.target.value)} onKeyDown={e => { if (e.key === 'Escape') setQ('') }} placeholder="Find a PID" aria-label="Find a PID in the Holy Grail" inputMode="search"
-            className="tv-na-q" style={{ border: `1px solid ${q ? C.accent : C.border}` }} />
-          {q && <button type="button" onClick={() => setQ('')} aria-label="Clear search" style={{ position: 'absolute', right: 2, background: 'none', border: 'none', color: C.muted, cursor: 'pointer', fontSize: 14, padding: '4px 6px', minHeight: 32 }}>×</button>}
+          <input autoFocus value={q} onChange={e => setQ(e.target.value)} onKeyDown={e => { if (e.key === 'Escape') closeSearch() }} placeholder="PID" aria-label="Find a PID in the Holy Grail" inputMode="search"
+            className="tv-na-q" style={{ border: `1px solid ${C.accent}` }} />
+          <button type="button" onClick={closeSearch} aria-label="Close search" style={{ position: 'absolute', right: 2, background: 'none', border: 'none', color: C.muted, cursor: 'pointer', fontSize: 15, padding: '4px 6px', minHeight: 30 }}>×</button>
         </span>
-      )}>
+      ) : (
+        <button type="button" className="tv-na-icon" onClick={() => setSearching(true)} aria-label="Find a PID" title="Find a PID">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
+        </button>
+      ))}>
       {st.loading ? <div style={{ height: 120, margin: 14, borderRadius: 8, background: C.border, opacity: 0.3 }} />
         : st.error ? <Empty>{/key_handover_date|rent_start_date|does not exist/i.test(st.error) ? 'This card appears once the holy_grail_live migration is applied.' : `Couldn't load the sheet copy — ${st.error}`}</Empty>
         : st.rows.length === 0 ? <Empty>No properties from the Holy Grail yet.</Empty>
         : <>
           {hits && <div style={{ padding: '8px 14px 0', fontSize: 11.5, color: C.muted }}>{hits.length ? `Searching the whole sheet · ${hits.length}${hits.length === MAX_HITS ? '+' : ''} found` : ''}</div>}
-          {shown.length === 0 ? <Empty>{hits ? `No PID or property matches “${q}” in the Holy Grail.` : 'Nothing waiting on rent start — every property here has started.'}</Empty> : (
+          {shown.length === 0 ? <Empty>{hits ? `No PID or property matches “${q}” in the Holy Grail.` : `No properties added in the last ${RECENT_DAYS} days are waiting on rent start.`}</Empty> : (
             <div className="tv-na-table"><Scroll><table>
               <thead><tr><th>PID</th><th>Property</th><th>Key handover</th><th>Rent start</th><th>Added</th></tr></thead>
               <tbody>{shown.map(r => {
