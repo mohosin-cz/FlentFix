@@ -84,6 +84,18 @@ function SheetDate({ d }) {
   return <td className="np-n">{dShort(d)}<span style={{ color: future ? M.amber : C.muted, fontSize: 11 }}> · {r}</span></td>
 }
 
+// Setup, from Flent-Stage (new_property_setups.sql): the "setup" stage of the
+// PID's setup run. An actual date means setup is complete; a planned date is
+// when it's scheduled, and goes amber once it has passed without Stage marking
+// it done.
+function setupInfo(s) {
+  if (!s) return { label: 'not in Stage', sub: '', tone: C.muted, done: false }
+  const r = rel(s.setup_date)
+  if (s.setup_state === 'actual') return { label: `✓ ${dShort(s.setup_date)}`, sub: `complete · ${r}`, tone: M.green, done: true }
+  const late = r.endsWith('ago')
+  return { label: dShort(s.setup_date), sub: late ? `planned · ${r.replace(' ago', '')} late` : `planned · ${r}`, tone: late ? M.amber : C.dim, done: false }
+}
+
 // What a click on a card row opens: where it is, which flat, whose it is and
 // how to reach them. The PoC contact comes from a staff-only table, so a
 // view-only user sees that it exists but not the number.
@@ -135,7 +147,7 @@ function SheetDetails({ r, contact, contactState, inPulse }) {
 }
 
 export default function NewProperties() {
-  const [st, setSt] = useState({ contactMap: new Map(), contactState: 'waiting', loading: true, error: null, rows: [], inPulse: new Set(), live: null, csv: null, now: 0, today: '' })
+  const [st, setSt] = useState({ setupMap: new Map(), contactMap: new Map(), contactState: 'waiting', loading: true, error: null, rows: [], inPulse: new Set(), live: null, csv: null, now: 0, today: '' })
   const [q, setQ] = useState('')
   const [searching, setSearching] = useState(false)
   const [open, setOpen] = useState(null)       // the PID whose details are showing
@@ -154,15 +166,17 @@ export default function NewProperties() {
     if (sp.error) { setSt(s => ({ ...s, loading: false, error: sp.error.message })); return }
     // newest first; PIDs that arrived in the same run by PID, highest on top
     const rows = [...(sp.data || [])].sort((a, b) => (b.first_seen_at || '').localeCompare(a.first_seen_at || '') || Number(b.pid) - Number(a.pid))
-    const [{ data: props }, contacts, staff] = await Promise.all([
+    const [{ data: props }, contacts, staff, setups] = await Promise.all([
       supabase.from('properties').select('pid').in('pid', rows.map(r => r.pid)).is('deleted_at', null),
       supabase.from('sheet_property_contacts').select('pid, poc_name, poc_phone, poc_email'),
       supabase.rpc('pulse_is_staff'),
+      supabase.rpc('new_property_setups', { p_pids: rows.map(r => String(r.pid)) }),
     ])
+    const setupMap = new Map((setups.data || []).map(x => [String(x.pid), x]))
     const contactMap = new Map((contacts.data || []).map(c => [String(c.pid), c]))
     // view-only users can't read contacts; an empty table means the sync hasn't brought them yet
     const contactState = staff.data === false ? 'hidden' : contactMap.size ? 'ready' : 'waiting'
-    setSt({ contactMap, contactState, now: Date.now(), today: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }), loading: false, error: null, rows, inPulse: new Set((props || []).map(p => String(p.pid))), live: live.data?.[0] || null, csv: csv.data?.[0] || null })
+    setSt({ setupMap, contactMap, contactState, now: Date.now(), today: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }), loading: false, error: null, rows, inPulse: new Set((props || []).map(p => String(p.pid))), live: live.data?.[0] || null, csv: csv.data?.[0] || null })
   }, [])
 
   useEffect(() => {
@@ -227,11 +241,12 @@ export default function NewProperties() {
           {hits && <div style={{ padding: '8px 14px 0', fontSize: 11.5, color: C.muted }}>{hits.length ? `Searching the whole sheet · ${hits.length}${hits.length === MAX_HITS ? '+' : ''} found` : ''}</div>}
           {shown.length === 0 ? <Empty>{hits ? `No PID or property matches “${q}” in the Holy Grail.` : `No properties added in the last ${RECENT_DAYS} days are waiting on rent start.`}</Empty> : (
             <div className="np-table"><Scroll><table>
-              <thead><tr><th>PID</th><th>Property</th><th>Key handover</th><th>Rent start</th><th>Added</th></tr></thead>
+              <thead><tr><th>PID</th><th>Property</th><th>Key handover</th><th>Rent start</th><th>Added</th><th>Setup</th></tr></thead>
               <tbody>{shown.map(r => {
                 const isNew = new Date(r.first_seen_at).getTime() >= week
                 const inPulse = st.inPulse.has(String(r.pid))
                 const isOpen = open === r.pid
+                const su = setupInfo(st.setupMap.get(String(r.pid)))
                 return (
                   <Fragment key={r.pid}>
                   <tr className="np-row" tabIndex={0} aria-expanded={isOpen} onClick={() => toggle(r.pid)} onKeyDown={onKey(r.pid)}
@@ -253,10 +268,15 @@ export default function NewProperties() {
                     <SheetDate d={r.key_handover_date} />
                     <SheetDate d={r.rent_start_date} />
                     <td className="np-n" style={{ color: C.muted, fontSize: 11.5 }} title={new Date(r.first_seen_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}>
-                      {ago(r.first_seen_at)}<span aria-hidden="true" style={{ display: 'inline-block', marginLeft: 10, transition: 'transform .15s', transform: isOpen ? 'rotate(180deg)' : 'none' }}>▾</span>
+                      {ago(r.first_seen_at)}
+                    </td>
+                    <td className="np-n" title="From Flent-Stage">
+                      <span style={{ color: su.tone, fontWeight: su.done ? 700 : 500, fontSize: su.done ? 13 : 12.5 }}>{su.label}</span>
+                      {su.sub && <span style={{ color: su.done ? C.muted : su.tone, fontSize: 11 }}> · {su.sub}</span>}
+                      <span aria-hidden="true" style={{ display: 'inline-block', marginLeft: 10, color: C.muted, transition: 'transform .15s', transform: isOpen ? 'rotate(180deg)' : 'none' }}>▾</span>
                     </td>
                   </tr>
-                  {isOpen && <tr><td colSpan={5} style={{ padding: 0, whiteSpace: 'normal' }}>
+                  {isOpen && <tr><td colSpan={6} style={{ padding: 0, whiteSpace: 'normal' }}>
                     <SheetDetails r={r} contact={st.contactMap.get(String(r.pid))} contactState={st.contactState} inPulse={inPulse} />
                   </td></tr>}
                   </Fragment>
@@ -270,6 +290,7 @@ export default function NewProperties() {
               const isNew = new Date(r.first_seen_at).getTime() >= week
               const inPulse = st.inPulse.has(String(r.pid))
               const isOpen = open === r.pid
+              const su = setupInfo(st.setupMap.get(String(r.pid)))
               return (
                 <div key={r.pid}>
                 <div role="button" tabIndex={0} aria-expanded={isOpen} onClick={() => toggle(r.pid)} onKeyDown={onKey(r.pid)}
@@ -281,7 +302,7 @@ export default function NewProperties() {
                     <b style={{ fontWeight: 600, fontSize: 13.5 }}>{r.property_name || '—'}</b>
                     {isNew && <span style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.06em', color: M.green, background: SOFT.green, padding: '1px 6px', borderRadius: 999 }}>NEW</span>}
                   </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 6 }}>
                     {[['Key handover', r.key_handover_date], ['Rent start', r.rent_start_date]].map(([l, d]) => {
                       const rr = rel(d), future = rr.startsWith('in') || rr === 'today'
                       return (
@@ -292,6 +313,11 @@ export default function NewProperties() {
                         </div>
                       )
                     })}
+                    <div style={{ background: C.input, borderRadius: 8, padding: '7px 9px', minWidth: 0 }}>
+                      <div style={{ fontSize: 11, color: C.muted }}>Setup</div>
+                      {su.sub ? <div className="np-n" style={{ fontSize: 13, fontWeight: 600, color: su.done ? M.green : C.text }}>{su.label}<div style={{ fontSize: 11, fontWeight: 500, color: su.done ? C.muted : su.tone }}>{su.sub}</div></div>
+                         : <div style={{ fontSize: 12.5, color: C.muted }}>{su.label}</div>}
+                    </div>
                   </div>
                   <div style={{ fontSize: 11.5, color: C.muted }}>
                     {[...subLine(r, inPulse), `added ${ago(r.first_seen_at)}`].join(' · ')}
