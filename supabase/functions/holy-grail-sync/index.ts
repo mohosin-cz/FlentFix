@@ -4,8 +4,9 @@
 //
 // Deployed with --no-verify-jwt because Apps Script has no Supabase session;
 // the shared secret in the x-sync-secret header is the lock instead.
-// Only the columns Pulse uses are kept: anything else in a row (a PAN, a phone
-// number) is dropped here, before it can reach the database.
+// Only the columns Pulse uses are kept: anything else in a row (a PAN, say) is
+// dropped here, before it can reach the database. The PoC contact fields go to
+// a staff-only table.
 //
 // Secrets (Supabase → Edge Functions → Secrets):
 //   HOLY_GRAIL_SYNC_SECRET   the same value as SECRET in the Apps Script
@@ -15,6 +16,8 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
 const FIELDS = [
   "pid", "property_name", "units", "maps_url", "flat_no", "floor", "landlord_name",
   "key_handover_date", "rent_start_date",
+  // the landlord's point of contact — stored apart, staff-only (holy_grail_contacts.sql)
+  "poc_name", "poc_phone", "poc_email",
 ] as const;
 const MAX_ROWS = 5000;
 const MAX_LEN = 500;
