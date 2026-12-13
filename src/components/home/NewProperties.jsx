@@ -78,10 +78,17 @@ function rel(d) {
   if (n === 0) return 'today'
   return n > 0 ? `in ${n}d` : `${-n}d ago`
 }
-function SheetDate({ d }) {
-  if (!d) return <td style={{ color: C.muted, fontSize: 12 }}>not set</td>
-  const r = rel(d), future = r.startsWith('in') || r === 'today'
-  return <td className="np-n">{dShort(d)}<span style={{ color: future ? M.amber : C.muted, fontSize: 11 }}> · {r}</span></td>
+// Every date on the card reads the same way: the date, and under it how far
+// off it is. Ahead is amber, behind is grey.
+function DateStack({ d, empty = 'not set' }) {
+  if (!d) return <span style={{ fontSize: 12.5, color: C.muted }}>{empty}</span>
+  const r = rel(d), ahead = r.startsWith('in') || r === 'today'
+  return (
+    <span className="np-n" style={{ display: 'block', lineHeight: 1.35 }}>
+      <span style={{ display: 'block', fontSize: 13, fontWeight: 600, color: C.text }}>{dShort(d)}</span>
+      <span style={{ display: 'block', fontSize: 11, color: ahead ? M.amber : C.muted }}>{r}</span>
+    </span>
+  )
 }
 
 // Setup, from Flent-Stage (new_property_setups.sql): the "setup" stage of the
@@ -89,11 +96,22 @@ function SheetDate({ d }) {
 // when it's scheduled, and goes amber once it has passed without Stage marking
 // it done.
 function setupInfo(s) {
-  if (!s) return { label: 'not in Stage', sub: '', tone: C.muted, done: false }
+  if (!s) return { date: null, status: 'Not in Stage', tone: C.muted, bg: 'transparent' }
   const r = rel(s.setup_date)
-  if (s.setup_state === 'actual') return { label: `✓ ${dShort(s.setup_date)}`, sub: `complete · ${r}`, tone: M.green, done: true }
-  const late = r.endsWith('ago')
-  return { label: dShort(s.setup_date), sub: late ? `planned · ${r.replace(' ago', '')} late` : `planned · ${r}`, tone: late ? M.amber : C.dim, done: false }
+  if (s.setup_state === 'actual') return { date: s.setup_date, status: 'Complete', tone: M.green, bg: SOFT.green }
+  if (r.endsWith('ago')) return { date: s.setup_date, status: `${r.replace(' ago', '')} late`, tone: M.amber, bg: 'rgba(168,137,90,0.16)' }
+  return { date: s.setup_date, status: r === 'today' ? 'Today' : `Planned · ${r}`, tone: C.dim, bg: 'rgba(147,148,168,0.12)' }
+}
+function SetupStack({ su }) {
+  return (
+    <span style={{ display: 'grid', gap: 3, justifyItems: 'start', lineHeight: 1.35 }}>
+      {su.date && <span className="np-n" style={{ fontSize: 13, fontWeight: 600, color: C.text }}>{dShort(su.date)}</span>}
+      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11, fontWeight: 700, color: su.tone, background: su.bg,
+        padding: su.date ? '1px 7px' : 0, borderRadius: 999, whiteSpace: 'nowrap' }}>
+        {su.date && <span aria-hidden="true" style={{ width: 6, height: 6, borderRadius: 999, background: su.tone }} />}{su.status}
+      </span>
+    </span>
+  )
 }
 
 // What a click on a card row opens: where it is, which flat, whose it is and
@@ -241,7 +259,7 @@ export default function NewProperties() {
           {hits && <div style={{ padding: '8px 14px 0', fontSize: 11.5, color: C.muted }}>{hits.length ? `Searching the whole sheet · ${hits.length}${hits.length === MAX_HITS ? '+' : ''} found` : ''}</div>}
           {shown.length === 0 ? <Empty>{hits ? `No PID or property matches “${q}” in the Holy Grail.` : `No properties added in the last ${RECENT_DAYS} days are waiting on rent start.`}</Empty> : (
             <div className="np-table"><Scroll><table>
-              <thead><tr><th>PID</th><th>Property</th><th>Key handover</th><th>Rent start</th><th>Added</th><th>Setup</th></tr></thead>
+              <thead><tr><th style={{ width: 52 }}>PID</th><th>Property</th><th style={{ width: 118 }}>Key handover</th><th style={{ width: 118 }}>Rent start</th><th style={{ width: 128 }}>Setup</th><th style={{ width: 70 }}>Added</th><th style={{ width: 24 }} aria-label="Details" /></tr></thead>
               <tbody>{shown.map(r => {
                 const isNew = new Date(r.first_seen_at).getTime() >= week
                 const inPulse = st.inPulse.has(String(r.pid))
@@ -256,27 +274,26 @@ export default function NewProperties() {
                         ? <Link to={`/properties/${r.pid}`} className="np-link" onClick={e => e.stopPropagation()}>{r.pid}</Link>
                         : <span style={{ fontWeight: 700, color: C.accent }}>{r.pid}</span>}
                     </td>
-                    <td style={{ whiteSpace: 'normal', minWidth: 190 }}>
-                      <div style={{ display: 'flex', gap: 6, alignItems: 'baseline', flexWrap: 'wrap' }}>
-                        <b style={{ fontWeight: 600 }}>{r.property_name || '—'}</b>
-                        {isNew && <span style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.06em', color: M.green, background: SOFT.green, padding: '1px 6px', borderRadius: 999 }}>NEW</span>}
+                    <td style={{ minWidth: 200 }}>
+                      <div style={{ display: 'flex', gap: 6, alignItems: 'center', minWidth: 0, maxWidth: 330 }}>
+                        <b style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis' }}>{r.property_name || '—'}</b>
+                        {isNew && <span style={{ flex: 'none', fontSize: 10, fontWeight: 800, letterSpacing: '0.06em', color: M.green, background: SOFT.green, padding: '1px 6px', borderRadius: 999 }}>NEW</span>}
                       </div>
-                      <div style={{ fontSize: 11.5, color: C.muted }}>
+                      <div style={{ fontSize: 11.5, color: C.muted, overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 330 }} title={subLine(r, inPulse).join(' · ')}>
                         {subLine(r, inPulse).join(' · ')}
                       </div>
                     </td>
-                    <SheetDate d={r.key_handover_date} />
-                    <SheetDate d={r.rent_start_date} />
+                    <td><DateStack d={r.key_handover_date} /></td>
+                    <td><DateStack d={r.rent_start_date} /></td>
+                    <td title="Setup, from Flent-Stage"><SetupStack su={su} /></td>
                     <td className="np-n" style={{ color: C.muted, fontSize: 11.5 }} title={new Date(r.first_seen_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}>
                       {ago(r.first_seen_at)}
                     </td>
-                    <td className="np-n" title="From Flent-Stage">
-                      <span style={{ color: su.tone, fontWeight: su.done ? 700 : 500, fontSize: su.done ? 13 : 12.5 }}>{su.label}</span>
-                      {su.sub && <span style={{ color: su.done ? C.muted : su.tone, fontSize: 11 }}> · {su.sub}</span>}
-                      <span aria-hidden="true" style={{ display: 'inline-block', marginLeft: 10, color: C.muted, transition: 'transform .15s', transform: isOpen ? 'rotate(180deg)' : 'none' }}>▾</span>
+                    <td style={{ paddingLeft: 0, textAlign: 'right' }}>
+                      <span aria-hidden="true" style={{ display: 'inline-block', color: C.muted, transition: 'transform .15s', transform: isOpen ? 'rotate(180deg)' : 'none' }}>▾</span>
                     </td>
                   </tr>
-                  {isOpen && <tr><td colSpan={6} style={{ padding: 0, whiteSpace: 'normal' }}>
+                  {isOpen && <tr><td colSpan={7} style={{ padding: 0, whiteSpace: 'normal' }}>
                     <SheetDetails r={r} contact={st.contactMap.get(String(r.pid))} contactState={st.contactState} inPulse={inPulse} />
                   </td></tr>}
                   </Fragment>
@@ -303,21 +320,12 @@ export default function NewProperties() {
                     {isNew && <span style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.06em', color: M.green, background: SOFT.green, padding: '1px 6px', borderRadius: 999 }}>NEW</span>}
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 6 }}>
-                    {[['Key handover', r.key_handover_date], ['Rent start', r.rent_start_date]].map(([l, d]) => {
-                      const rr = rel(d), future = rr.startsWith('in') || rr === 'today'
-                      return (
-                        <div key={l} style={{ background: C.input, borderRadius: 8, padding: '7px 9px', minWidth: 0 }}>
-                          <div style={{ fontSize: 11, color: C.muted }}>{l}</div>
-                          {d ? <div className="np-n" style={{ fontSize: 13, fontWeight: 600 }}>{dShort(d)}<div style={{ fontSize: 11, fontWeight: 500, color: future ? M.amber : C.muted }}>{rr}</div></div>
-                             : <div style={{ fontSize: 12.5, color: C.muted }}>not set</div>}
-                        </div>
-                      )
-                    })}
-                    <div style={{ background: C.input, borderRadius: 8, padding: '7px 9px', minWidth: 0 }}>
-                      <div style={{ fontSize: 11, color: C.muted }}>Setup</div>
-                      {su.sub ? <div className="np-n" style={{ fontSize: 13, fontWeight: 600, color: su.done ? M.green : C.text }}>{su.label}<div style={{ fontSize: 11, fontWeight: 500, color: su.done ? C.muted : su.tone }}>{su.sub}</div></div>
-                         : <div style={{ fontSize: 12.5, color: C.muted }}>{su.label}</div>}
-                    </div>
+                    {[['Key handover', <DateStack key="k" d={r.key_handover_date} />], ['Rent start', <DateStack key="r" d={r.rent_start_date} />], ['Setup', <SetupStack key="s" su={su} />]].map(([l, v]) => (
+                      <div key={l} style={{ background: C.input, borderRadius: 8, padding: '7px 9px', minWidth: 0, minHeight: 56 }}>
+                        <div style={{ fontSize: 11, color: C.muted, marginBottom: 2 }}>{l}</div>
+                        {v}
+                      </div>
+                    ))}
                   </div>
                   <div style={{ fontSize: 11.5, color: C.muted }}>
                     {[...subLine(r, inPulse), `added ${ago(r.first_seen_at)}`].join(' · ')}
