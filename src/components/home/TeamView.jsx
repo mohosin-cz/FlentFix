@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from 'react'
+import { useState, useEffect, useMemo, useCallback, Fragment } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
 import { clean } from './MyDesk'
@@ -41,6 +41,7 @@ const CSS = `
 .tv-na-list{display:none}
 @media (max-width:1100px){.tv-grid{grid-template-columns:minmax(0,1fr)}}
 .tv-na-icon{width:28px;height:28px;display:inline-flex;align-items:center;justify-content:center;border-radius:8px;border:1px solid var(--border,#2e3040);background:transparent;color:var(--text-muted,#6b6d82);cursor:pointer;padding:0}
+.tv-na-row{cursor:pointer}.tv-na-row:hover{background:var(--bg-input,#252731)}.tv-na-row:focus-visible{outline:2px solid var(--accent,#c8963e);outline-offset:-2px}
 .tv-na-icon:hover{color:var(--accent,#c8963e);border-color:var(--accent,#c8963e)}
 .tv-na-q{width:118px;height:30px;padding:0 24px 0 9px;border-radius:8px;background:var(--bg-input,#252731);color:var(--text,#e8e8f0);font-size:12.5px;font-family:inherit;outline:none}
 @media (max-width:720px){.tv-na-table{display:none}.tv-na-list{display:block}.tv-na-q{width:132px;height:36px;font-size:16px}.tv-na-icon{width:36px;height:36px}}
@@ -104,11 +105,64 @@ function SheetDate({ d }) {
   return <td className="n">{dShort(d)}<span style={{ color: future ? M.amber : C.muted, fontSize: 11 }}> · {r}</span></td>
 }
 
+// What a click on a card row opens: where it is, which flat, whose it is and
+// how to reach them. The PoC contact comes from a staff-only table, so a
+// view-only user sees that it exists but not the number.
+function telLinks(phone) {
+  return String(phone).split(/[,/;]|\bor\b/i).map(x => x.trim()).filter(Boolean).map((num, i) => {
+    const d = num.replace(/\D/g, '')
+    const wa = d.length === 10 ? '91' + d : d.length >= 11 ? d : ''
+    return (
+      <span key={i} style={{ display: 'inline-flex', gap: 8, flexWrap: 'wrap', marginRight: 10 }}>
+        <a href={`tel:${num.replace(/[^\d+]/g, '')}`} className="tv-link" onClick={e => e.stopPropagation()}>{num}</a>
+        {wa && <a href={`https://wa.me/${wa}`} target="_blank" rel="noopener noreferrer" className="tv-link" style={{ color: M.green }} onClick={e => e.stopPropagation()}>WhatsApp</a>}
+      </span>
+    )
+  })
+}
+function SheetDetails({ r, contact, contactState, inPulse }) {
+  const mapOk = r.maps_url && /^https?:\/\//i.test(r.maps_url)
+  const none = <span style={{ color: C.muted }}>not in the sheet</span>
+  const pocMissing = contactState === 'hidden' ? <span style={{ color: C.muted }}>staff only</span>
+    : contactState === 'waiting' ? <span style={{ color: M.amber }}>arrives with the next sync</span> : none
+  const items = [
+    ['Google Maps', mapOk
+      ? <a href={r.maps_url} target="_blank" rel="noopener noreferrer" className="tv-link" onClick={e => e.stopPropagation()}>Open location ↗</a>
+      : (r.maps_url ? <span>{r.maps_url} <span style={{ color: C.muted }}>(no link in the sheet)</span></span> : none)],
+    ['Flat', [r.flat_no && `Flat ${r.flat_no}`, r.floor && `floor ${r.floor}`].filter(Boolean).join(' · ') || none],
+    ['Owner', r.landlord_name || none],
+    ['Point of contact', contact?.poc_name || (contact ? none : pocMissing)],
+    ['Phone', contact?.poc_phone ? telLinks(contact.poc_phone) : (contact ? none : pocMissing)],
+    ['Email', contact?.poc_email
+      ? <a href={`mailto:${contact.poc_email}`} className="tv-link" style={{ wordBreak: 'break-all' }} onClick={e => e.stopPropagation()}>{contact.poc_email}</a>
+      : (contact ? none : pocMissing)],
+  ]
+  return (
+    <div style={{ background: C.bg, borderTop: `1px solid ${C.border}`, padding: '12px 14px', display: 'grid', gap: 10, cursor: 'default' }} onClick={e => e.stopPropagation()}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '10px 18px' }}>
+        {items.map(([k, v]) => (
+          <div key={k} style={{ minWidth: 0 }}>
+            <div style={{ fontSize: 11, color: C.muted, marginBottom: 2 }}>{k}</div>
+            <div style={{ fontSize: 13, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{v}</div>
+          </div>
+        ))}
+      </div>
+      <div style={{ fontSize: 11.5, color: C.muted }}>
+        {inPulse ? <Link to={`/properties/${r.pid}`} className="tv-link">Open PID {r.pid} in Pulse ›</Link> : `PID ${r.pid} isn't in Pulse yet`}
+        {r.units && ` · ${r.units} unit${r.units === '1' ? '' : 's'}`}
+      </div>
+    </div>
+  )
+}
+
 function SheetAdditions() {
-  const [st, setSt] = useState({ loading: true, error: null, rows: [], inPulse: new Set(), live: null, csv: null, now: 0, today: '' })
+  const [st, setSt] = useState({ contactMap: new Map(), contactState: 'waiting', loading: true, error: null, rows: [], inPulse: new Set(), live: null, csv: null, now: 0, today: '' })
   const [q, setQ] = useState('')
   const [searching, setSearching] = useState(false)
+  const [open, setOpen] = useState(null)       // the PID whose details are showing
   const closeSearch = () => { setQ(''); setSearching(false) }
+  const toggle = (pid) => setOpen(o => o === pid ? null : pid)
+  const onKey = (pid) => (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(pid) } }
 
   const load = useCallback(async () => {
     const [sp, live, csv] = await Promise.all([
@@ -121,8 +175,15 @@ function SheetAdditions() {
     if (sp.error) { setSt(s => ({ ...s, loading: false, error: sp.error.message })); return }
     // newest first; PIDs that arrived in the same run by PID, highest on top
     const rows = [...(sp.data || [])].sort((a, b) => (b.first_seen_at || '').localeCompare(a.first_seen_at || '') || Number(b.pid) - Number(a.pid))
-    const { data: props } = await supabase.from('properties').select('pid').in('pid', rows.map(r => r.pid)).is('deleted_at', null)
-    setSt({ now: Date.now(), today: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }), loading: false, error: null, rows, inPulse: new Set((props || []).map(p => String(p.pid))), live: live.data?.[0] || null, csv: csv.data?.[0] || null })
+    const [{ data: props }, contacts, staff] = await Promise.all([
+      supabase.from('properties').select('pid').in('pid', rows.map(r => r.pid)).is('deleted_at', null),
+      supabase.from('sheet_property_contacts').select('pid, poc_name, poc_phone, poc_email'),
+      supabase.rpc('pulse_is_staff'),
+    ])
+    const contactMap = new Map((contacts.data || []).map(c => [String(c.pid), c]))
+    // view-only users can't read contacts; an empty table means the sync hasn't brought them yet
+    const contactState = staff.data === false ? 'hidden' : contactMap.size ? 'ready' : 'waiting'
+    setSt({ contactMap, contactState, now: Date.now(), today: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }), loading: false, error: null, rows, inPulse: new Set((props || []).map(p => String(p.pid))), live: live.data?.[0] || null, csv: csv.data?.[0] || null })
   }, [])
 
   useEffect(() => {
@@ -190,11 +251,14 @@ function SheetAdditions() {
               <tbody>{shown.map(r => {
                 const isNew = new Date(r.first_seen_at).getTime() >= week
                 const inPulse = st.inPulse.has(String(r.pid))
+                const isOpen = open === r.pid
                 return (
-                  <tr key={r.pid}>
+                  <Fragment key={r.pid}>
+                  <tr className="tv-na-row" tabIndex={0} aria-expanded={isOpen} onClick={() => toggle(r.pid)} onKeyDown={onKey(r.pid)}
+                    style={isOpen ? { background: C.input } : undefined}>
                     <td className="n">
                       {inPulse
-                        ? <Link to={`/properties/${r.pid}`} className="tv-link">{r.pid}</Link>
+                        ? <Link to={`/properties/${r.pid}`} className="tv-link" onClick={e => e.stopPropagation()}>{r.pid}</Link>
                         : <span style={{ fontWeight: 700, color: C.accent }}>{r.pid}</span>}
                     </td>
                     <td style={{ whiteSpace: 'normal', minWidth: 190 }}>
@@ -204,13 +268,18 @@ function SheetAdditions() {
                       </div>
                       <div style={{ fontSize: 11.5, color: C.muted }}>
                         {subLine(r, inPulse).join(' · ')}
-                        {hits && r.maps_url && /^https?:/.test(r.maps_url) && <> · <a href={r.maps_url} target="_blank" rel="noopener noreferrer" className="tv-link" style={{ fontSize: 11.5 }}>map</a></>}
                       </div>
                     </td>
                     <SheetDate d={r.key_handover_date} />
                     <SheetDate d={r.rent_start_date} />
-                    <td className="n" style={{ color: C.muted, fontSize: 11.5 }} title={new Date(r.first_seen_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}>{ago(r.first_seen_at)}</td>
+                    <td className="n" style={{ color: C.muted, fontSize: 11.5 }} title={new Date(r.first_seen_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}>
+                      {ago(r.first_seen_at)}<span aria-hidden="true" style={{ display: 'inline-block', marginLeft: 10, transition: 'transform .15s', transform: isOpen ? 'rotate(180deg)' : 'none' }}>▾</span>
+                    </td>
                   </tr>
+                  {isOpen && <tr><td colSpan={5} style={{ padding: 0, whiteSpace: 'normal' }}>
+                    <SheetDetails r={r} contact={st.contactMap.get(String(r.pid))} contactState={st.contactState} inPulse={inPulse} />
+                  </td></tr>}
+                  </Fragment>
                 )
               })}</tbody>
             </table></Scroll></div>
@@ -220,11 +289,14 @@ function SheetAdditions() {
             <div className="tv-na-list tv-rows">{shown.map(r => {
               const isNew = new Date(r.first_seen_at).getTime() >= week
               const inPulse = st.inPulse.has(String(r.pid))
+              const isOpen = open === r.pid
               return (
-                <div key={r.pid} style={{ padding: '11px 14px', display: 'grid', gap: 5 }}>
+                <div key={r.pid}>
+                <div role="button" tabIndex={0} aria-expanded={isOpen} onClick={() => toggle(r.pid)} onKeyDown={onKey(r.pid)}
+                  style={{ padding: '11px 14px', display: 'grid', gap: 5, cursor: 'pointer', background: isOpen ? C.input : undefined, WebkitTapHighlightColor: 'transparent' }}>
                   <div style={{ display: 'flex', gap: 8, alignItems: 'baseline', flexWrap: 'wrap' }}>
                     {inPulse
-                      ? <Link to={`/properties/${r.pid}`} className="tv-link" style={{ padding: 0 }}>{r.pid}</Link>
+                      ? <Link to={`/properties/${r.pid}`} className="tv-link" style={{ padding: 0 }} onClick={e => e.stopPropagation()}>{r.pid}</Link>
                       : <span className="n" style={{ fontWeight: 700, color: C.accent, fontSize: 12 }}>{r.pid}</span>}
                     <b style={{ fontWeight: 600, fontSize: 13.5 }}>{r.property_name || '—'}</b>
                     {isNew && <span style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.06em', color: M.green, background: SOFT.green, padding: '1px 6px', borderRadius: 999 }}>NEW</span>}
@@ -243,8 +315,10 @@ function SheetAdditions() {
                   </div>
                   <div style={{ fontSize: 11.5, color: C.muted }}>
                     {[...subLine(r, inPulse), `added ${ago(r.first_seen_at)}`].join(' · ')}
-                    {hits && r.maps_url && /^https?:/.test(r.maps_url) && <> · <a href={r.maps_url} target="_blank" rel="noopener noreferrer" className="tv-link" style={{ fontSize: 11.5 }}>map</a></>}
+                    <span style={{ float: 'right', color: C.accent, fontWeight: 700 }}>{isOpen ? 'Less ▴' : 'Details ▾'}</span>
                   </div>
+                </div>
+                {isOpen && <SheetDetails r={r} contact={st.contactMap.get(String(r.pid))} contactState={st.contactState} inPulse={inPulse} />}
                 </div>
               )
             })}</div>

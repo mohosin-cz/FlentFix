@@ -6,8 +6,8 @@
  * SECRET (it lives only here and in Supabase's HOLY_GRAIL_SYNC_SECRET — never
  * commit it), then run installTrigger() once and allow access.
  *
- * Every run sends the whole Properties tab — only the columns Pulse uses, never
- * PAN, PoC phone or e-mail — and Pulse works out what is new. Nothing is missed
+ * Every run sends the whole Properties tab — only the columns Pulse uses (never
+ * PAN; the PoC contact goes to a staff-only table) — and Pulse works out what is new. Nothing is missed
  * if a run fails: the next one carries the same rows. A failed run throws, so
  * Google e-mails the script owner.
  */
@@ -29,6 +29,9 @@ const COLS = {
   landlord_name:     'Landlord Name',
   key_handover_date: 'Key Handover Date',
   rent_start_date:   'Rent Start Date',
+  poc_name:          'PoC Name',          // landlord's point of contact — Pulse keeps these staff-only
+  poc_phone:         'PoC Contact',
+  poc_email:         'PoC Email ID',
 };
 
 function syncHolyGrail() {
