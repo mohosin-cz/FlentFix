@@ -16,6 +16,8 @@ import SetupCalendar from './pages/SetupCalendar'
 import ExploreRecord from './pages/ExploreRecord'
 import VisitLog from './pages/VisitLog'
 import NotificationSettings from './pages/NotificationSettings'
+import Meetings from './pages/Meetings'
+import MeetingRoom from './pages/MeetingRoom'
 import PushBridge from './components/alerts/PushBridge'
 import { Navigate as Nav, useSearchParams } from 'react-router-dom'
 import CommandSurface from './components/command/CommandPalette'
@@ -115,6 +117,8 @@ export default function App() {
           />
           <Route path="/alerts" element={<ProtectedRoute><AlertWindow /></ProtectedRoute>} />
           <Route path="/digest" element={<ProtectedRoute><Digest /></ProtectedRoute>} />
+          <Route path="/meetings" element={<ProtectedRoute><Meetings /></ProtectedRoute>} />
+          <Route path="/meetings/:id" element={<ProtectedRoute><MeetingRoom /></ProtectedRoute>} />
           <Route path="/settings/notifications" element={<ProtectedRoute><NotificationSettings /></ProtectedRoute>} />
           <Route path="/team/load" element={<ProtectedRoute><TeamLoad /></ProtectedRoute>} />
           <Route

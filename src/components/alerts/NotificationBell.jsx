@@ -32,6 +32,13 @@ const KIND_TONE = {
   pid_no_inspection:  'var(--amber, #c8963e)',
   hg_new_pid:         'var(--green, #6f9a7e)',
   utility_update:     'var(--text-dim, #9394a8)',
+  meeting_reminder:   'var(--accent, #c8963e)',
+  meeting_today:      'var(--accent, #c8963e)',
+  task_assigned:      'var(--accent, #c8963e)',
+  task_due_soon:      'var(--amber, #c8963e)',
+  task_overdue:       'var(--red, #b0645b)',
+  task_blocked:       'var(--red, #b0645b)',
+  task_done:          'var(--green, #6f9a7e)',
 }
 
 function BellIcon({ size = 20 }) {

@@ -20,6 +20,8 @@ export const CATEGORIES = [
   { key: 'setups',      label: 'Setups & handovers',    hint: 'Setup or handover tomorrow · dates set or moved (incl. from Stage) · QC, handover, Wi-Fi/RO/pest steps' },
   { key: 'work',        label: 'Work orders & vendors', hint: 'Vendor marked done · item sent back twice · vendor due tomorrow · leave requests' },
   { key: 'properties',  label: 'Properties',            hint: 'Assigned to you · journey steps · new PIDs in the Holy Grail · PIDs made without an inspection' },
+  { key: 'meetings',    label: 'Meetings',              hint: 'A meeting today · starting in 15 minutes · scheduled, moved or cancelled' },
+  { key: 'tasks',       label: 'Tasks & requests',      hint: 'Given to you · due soon · overdue · blocked · done · comments' },
   { key: 'utilities',   label: 'Utilities',             hint: 'A utility added, changed or removed in Pulse' },
   { key: 'exploratory', label: 'Exploratory visits',    hint: 'New, assigned, tomorrow, logged' },
 ]

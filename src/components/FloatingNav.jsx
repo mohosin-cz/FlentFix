@@ -21,6 +21,7 @@ const MORE_ITEMS = [
   { icon: '⚡', label: 'Utilities',         path: '/utilities' },
   { icon: '₹', label: 'Rate card',         path: '/inventory/public-rc' },
   { icon: '⌂', label: 'Vendor management', path: '/vendors' },
+  { icon: '◷', label: 'Meetings',          path: '/meetings' },
 ]
 
 const HIDE_ON = [
