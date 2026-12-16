@@ -15,6 +15,8 @@ import TeamLoad from './pages/TeamLoad'
 import SetupCalendar from './pages/SetupCalendar'
 import ExploreRecord from './pages/ExploreRecord'
 import VisitLog from './pages/VisitLog'
+import NotificationSettings from './pages/NotificationSettings'
+import PushBridge from './components/alerts/PushBridge'
 import { Navigate as Nav, useSearchParams } from 'react-router-dom'
 import CommandSurface from './components/command/CommandPalette'
 import { useAuth } from './contexts/AuthContext'
@@ -28,7 +30,7 @@ function StaffGlobals() {
   const { session } = useAuth()
   const { pathname } = useLocation()
   if (!session || ANON_PREFIXES.some(p => pathname.startsWith(p))) return null
-  return <CommandSurface />
+  return <><CommandSurface /><PushBridge /></>
 }
 import NewInspection from './pages/NewInspection'
 import InspectionSummary from './pages/InspectionSummary'
@@ -113,6 +115,7 @@ export default function App() {
           />
           <Route path="/alerts" element={<ProtectedRoute><AlertWindow /></ProtectedRoute>} />
           <Route path="/digest" element={<ProtectedRoute><Digest /></ProtectedRoute>} />
+          <Route path="/settings/notifications" element={<ProtectedRoute><NotificationSettings /></ProtectedRoute>} />
           <Route path="/team/load" element={<ProtectedRoute><TeamLoad /></ProtectedRoute>} />
           <Route
             path="/inspections/new"

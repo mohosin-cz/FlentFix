@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useIsMobile } from '../../hooks/useIsMobile'
 import { useNotifications, groupByProperty, relTime } from './useNotifications'
+import { pushState, nudgeHidden, hideNudge } from '../../utils/staffPush'
 
 // The bell. A 44px target with the unread count, opening a panel that is
 // grouped BY PROPERTY — "what happened at 214" — not a flat stream.
@@ -25,6 +26,12 @@ const KIND_TONE = {
   execution_tomorrow: 'var(--accent, #c8963e)',
   handover_tomorrow:  'var(--accent, #c8963e)',
   disputed_twice:     'var(--red, #b0645b)',
+  estimate_comment:   'var(--amber, #c8963e)',
+  property_assigned:  'var(--accent, #c8963e)',
+  setup_update:       'var(--accent, #c8963e)',
+  pid_no_inspection:  'var(--amber, #c8963e)',
+  hg_new_pid:         'var(--green, #6f9a7e)',
+  utility_update:     'var(--text-dim, #9394a8)',
 }
 
 function BellIcon({ size = 20 }) {
@@ -73,6 +80,28 @@ function Item({ n, fresh, onGo, onDismiss }) {
   )
 }
 
+// "Get these on your phone and desktop" — until this device is on, or the
+// person hides it (for a week).
+function PushNudge({ onOpenSettings }) {
+  const [state, setState] = useState(null)
+  const [hidden, setHidden] = useState(nudgeHidden)
+  useEffect(() => { pushState().then(setState) }, [])
+  if (hidden || !(state === 'off' || state === 'needs-install')) return null
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8, margin: 10, padding: '10px 12px', borderRadius: 10, border: '1px solid rgba(200,150,62,0.35)', background: 'rgba(200,150,62,0.08)' }}>
+      <span style={{ flex: 1, fontSize: 12.5, lineHeight: 1.4 }}>
+        {state === 'needs-install' ? 'Get these on your iPhone — add Pulse to your Home Screen first.' : 'Get these on your phone and desktop, even when Pulse is closed.'}
+      </span>
+      <button type="button" onClick={onOpenSettings}
+        style={{ minHeight: 34, padding: '0 10px', borderRadius: 7, border: '1px solid var(--accent, #c8963e)', background: 'var(--accent, #c8963e)', color: '#16171f', fontFamily: MONO, fontSize: 11, fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}>
+        {state === 'needs-install' ? 'How' : 'Turn on'}
+      </button>
+      <button type="button" aria-label="Hide for a week" title="Hide for a week" onClick={() => { hideNudge(); setHidden(true) }}
+        style={{ width: 30, minHeight: 34, border: 'none', background: 'none', color: 'var(--text-muted, #6b6d82)', fontSize: 16, cursor: 'pointer' }}>×</button>
+    </div>
+  )
+}
+
 function Panel({ phone, onClose, inbox, fresh }) {
   const navigate = useNavigate()
   const { loading, error, list, unreadCount, reload, markRead, markAllRead, dismiss } = inbox
@@ -81,8 +110,12 @@ function Panel({ phone, onClose, inbox, fresh }) {
   const go = (n) => {
     markRead([n.id])
     onClose()
-    if (n.route) navigate(n.route)
+    if (!n.route) return
+    // standalone estimate pages (/e/<slug>.html) are files, not app routes
+    if (n.route.includes('.html')) window.open(n.route, '_blank', 'noopener')
+    else navigate(n.route)
   }
+  const openSettings = () => { onClose(); navigate('/settings/notifications') }
   const link = (label, to) => (
     <button type="button" onClick={() => { onClose(); navigate(to) }}
       style={{ minHeight: 40, padding: '0 12px', borderRadius: 8, border: '1px solid var(--border, #2e3040)', background: 'var(--bg-input, #252731)', color: 'var(--accent, #c8963e)', fontFamily: MONO, fontSize: 11.5, fontWeight: 700, cursor: 'pointer', WebkitTapHighlightColor: 'transparent' }}>
@@ -92,6 +125,7 @@ function Panel({ phone, onClose, inbox, fresh }) {
 
   const body = (
     <>
+      <PushNudge onOpenSettings={openSettings} />
       {error && (
         <div style={{ margin: 12, padding: '10px 12px', borderRadius: 9, border: '1px solid rgba(176,100,91,0.32)', background: 'rgba(176,100,91,0.10)', fontFamily: MONO, fontSize: 11.5, color: 'var(--red, #b0645b)', display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
           <span style={{ flex: 1, minWidth: 160 }}>Couldn't read notifications — {error}</span>
@@ -137,6 +171,10 @@ function Panel({ phone, onClose, inbox, fresh }) {
           Mark all read
         </button>
       )}
+      <button type="button" onClick={openSettings} aria-label="Notification settings" title="Phone & desktop notifications"
+        style={{ minHeight: 36, minWidth: 36, borderRadius: 7, border: 'none', background: 'none', color: 'var(--text-dim, #9394a8)', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', WebkitTapHighlightColor: 'transparent' }}>
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></svg>
+      </button>
       {phone && (
         <button type="button" onClick={onClose} aria-label="Close"
           style={{ minHeight: 44, minWidth: 44, padding: '0 10px', borderRadius: 8, border: '1px solid var(--border, #2e3040)', background: 'var(--bg-input, #252731)', color: 'var(--text, #e8e8f0)', fontFamily: MONO, fontSize: 12, fontWeight: 700, cursor: 'pointer', WebkitTapHighlightColor: 'transparent' }}>
@@ -150,6 +188,7 @@ function Panel({ phone, onClose, inbox, fresh }) {
     <div style={{ display: 'flex', gap: 8, padding: 10, borderTop: '1px solid var(--border, #2e3040)', background: 'var(--bg-panel, #1e2028)', paddingBottom: phone ? 'calc(10px + env(safe-area-inset-bottom, 0px))' : 10 }}>
       {link('Alert window →', '/alerts')}
       {link('Your day →', '/digest')}
+      {link('Settings', '/settings/notifications')}
     </div>
   )
 

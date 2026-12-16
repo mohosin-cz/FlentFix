@@ -12,7 +12,7 @@
 // page reloads once on controllerchange (src/offline/sw-register.js) — the
 // same three moves the portal makes, so a deploy still lands.
 
-const CACHE = 'pulse-app-v2'  // v2: drops caches poisoned with HTML-as-JS
+const CACHE = 'pulse-app-v3'  // v3: push; /e/*.html no longer cached as '/'. v2: drops caches poisoned with HTML-as-JS
 
 // A missing /assets/ file is answered by vercel.json's catch-all rewrite with
 // index.html and a 200. Cached under the asset's name, that HTML is served
@@ -57,6 +57,10 @@ self.addEventListener('fetch', (event) => {
   // staff index.html for it.
   if (url.pathname === '/attend' || url.pathname.startsWith('/attend-') || url.pathname.startsWith('/attend/') || url.pathname === '/attend.html') return
 
+  // Standalone estimate pages (public/e/*.html) are their own documents —
+  // never cache them under '/', where they would stand in for the app.
+  if (url.pathname.startsWith('/e/') && url.pathname.endsWith('.html')) return
+
   const navigating = req.mode === 'navigate'
   const immutable = url.pathname.startsWith('/assets/')   // content-hashed build output
 
@@ -84,3 +88,47 @@ self.addEventListener('fetch', (event) => {
     }
   })())
 })
+
+// ── push notifications ──────────────────────────────────────────────────────
+// Sent by the staff-push edge function (migrations/pulse_push.sql). Payload:
+// { title, body, url, tag, ids }; url is an in-app route such as
+// /properties/288, or a standalone page such as /e/<slug>.html#item-03.
+self.addEventListener('push', (event) => {
+  let d = {}
+  try { d = event.data ? event.data.json() : {} } catch { d = { body: event.data && event.data.text() } }
+  event.waitUntil(self.registration.showNotification(d.title || 'Pulse', {
+    body: d.body || '',
+    icon: '/icon-192.png',
+    badge: '/icon-192.png',
+    tag: d.tag || undefined,
+    renotify: !!d.tag,
+    data: { url: d.url || '/' },
+  }))
+})
+
+// Tapping lands on what it is about. An open Pulse window is brought forward
+// and told where to go (no reload, nothing in progress is lost); a standalone
+// page or no open window gets a new one.
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close()
+  const url = (event.notification.data && event.notification.data.url) || '/'
+  event.waitUntil((async () => {
+    const standalone = url.endsWith('.html') || url.includes('.html#')
+    if (!standalone) {
+      const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+      const app = wins.find(w => {
+        const p = new URL(w.url).pathname
+        return !p.startsWith('/attend') && !p.startsWith('/e/')
+      })
+      if (app) {
+        await app.focus()
+        app.postMessage({ type: 'pulse:open', url })
+        return
+      }
+    }
+    await self.clients.openWindow(url)
+  })())
+})
+
+// A rotated subscription needs the signed-in session to re-register, which
+// only the page has: staffPush.syncPush() does it on the next open.
