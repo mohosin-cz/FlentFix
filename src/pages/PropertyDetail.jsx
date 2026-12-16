@@ -17,6 +17,7 @@ const firstOf = (e) => { const x = (e || '').split('@')[0]; return x ? x[0].toUp
 import LandlordPanel from '../components/property/LandlordPanel'
 import ExploratoryPanel from '../components/property/ExploratoryPanel'
 import PausedBanner from '../components/property/PausedBanner'
+import NoInspectionBanner from '../components/property/NoInspectionBanner'
 import UtilityRequest from '../components/property/UtilityRequest'
 import JourneyPhases from '../components/property/JourneyPhases'
 import { useSetupPanel, SetupPanel, AttendanceHistory } from '../components/property/SetupDay'
@@ -605,6 +606,7 @@ export default function PropertyDetail() {
       </header>
 
       {/* ── Journey: six phases, where it is now, and the one next thing ── */}
+      {!loading && <NoInspectionBanner pid={pid} />}
       {!loading && <PausedBanner pid={pid} onResumed={() => { engine.reload(); setupPanel.reload() }} />}
       {!loading && <JourneyPhases pid={pid} row={engine.row} onChange={() => { engine.reload(); setupPanel.reload() }} />}
 

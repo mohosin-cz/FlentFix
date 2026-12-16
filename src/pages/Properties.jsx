@@ -13,6 +13,7 @@ import HomeMark from '../components/HomeMark'
 import ExploreLedger from '../components/explore/ExploreLedger'
 import { useExploreLedger } from '../components/explore/useExploreLedger'
 import Billboard from '../components/properties/Billboard'
+import CreatePidModal from '../components/properties/CreatePidModal'
 import { useBillboard } from '../components/properties/useBillboard'
 import { useFlip } from '../components/properties/useFlip'
 import { liveState, PIN_RANK, setupFrom, until, DAY, inr, isOpen } from '../utils/billboard'
@@ -297,6 +298,9 @@ export default function Properties() {
   const [loading, setLoading]       = useState(true)
   const [search, setSearch]         = useState('')
   const [confirmPid, setConfirmPid] = useState(null)
+  const [creating, setCreating]     = useState(false)
+  const [isStaff, setIsStaff]       = useState(false)
+  useEffect(() => { supabase.rpc('pulse_is_staff').then(({ data }) => setIsStaff(data === true)) }, [])
   const [deleting, setDeleting]     = useState(false)
   const [binCount, setBinCount]     = useState(0)
   const [archiveCount, setArchiveCount] = useState(0)
@@ -644,6 +648,22 @@ export default function Properties() {
             </svg>
             {binCount > 0 && <span style={s.binBadge}>{binCount}</span>}
           </button>
+
+          {/* a PID before its inspection — staff only, with a warning and a reason */}
+          {isStaff && (
+            <button
+              style={{ ...s.binHeaderBtn, color: 'var(--accent, #c8963e)', borderColor: 'rgba(200,150,62,0.45)', background: 'rgba(200,150,62,0.10)' }}
+              onClick={() => setCreating(true)}
+              title="Create a PID without an inspection"
+              aria-label="Create a PID without an inspection"
+              onMouseEnter={e => e.currentTarget.style.borderColor = 'var(--accent, #c8963e)'}
+              onMouseLeave={e => e.currentTarget.style.borderColor = 'rgba(200,150,62,0.45)'}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M12 5v14M5 12h14" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round"/>
+              </svg>
+            </button>
+          )}
         </div>
         </div>
       </div>
@@ -794,6 +814,8 @@ export default function Properties() {
           archiving={archiving}
         />
       )}
+
+      {creating && <CreatePidModal onClose={() => setCreating(false)} onCreated={(pid) => { setCreating(false); navigate(`/properties/${pid}`) }} />}
 
       {confirmPid && (
         <DeleteModal
