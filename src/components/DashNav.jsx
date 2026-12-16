@@ -11,6 +11,7 @@ const NAV_ITEMS = [
   { label: 'Rate card',         path: '/inventory/public-rc' },
   { label: 'SOPs',              path: '/sops' },
   { label: 'Vendor management', path: '/vendors' },
+  { label: 'Meetings',          path: '/meetings' },
 ]
 
 /* Depth, type and the gold active floor all come from .tct in theme.css — this
