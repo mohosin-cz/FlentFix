@@ -115,7 +115,7 @@ export function MediaCell({ media, onOpen }) {
 
 // ─── DrawerGallery ────────────────────────────────────────────────────────────
 
-export function DrawerGallery({ item, media, onAddMedia, onDeleteMedia, onReplaceMedia, onSetPrimary, onOpenLightbox }) {
+export function DrawerGallery({ media, onAddMedia, onDeleteMedia, onReplaceMedia, onSetPrimary, onOpenLightbox }) {
   const addRef = useRef(null), repRef = useRef(null)
   const [repTarget, setRepTarget] = useState(null)
   const [uploading, setUploading] = useState(false)
@@ -158,11 +158,9 @@ export function DrawerGallery({ item, media, onAddMedia, onDeleteMedia, onReplac
             </div>
           </div>
         ))}
-        {item.line_item_id && (
-          <div className="gadd" onClick={() => !uploading && addRef.current?.click()}>
-            {uploading ? '…' : '+ add'}
-          </div>
-        )}
+        <div className="gadd" onClick={() => !uploading && addRef.current?.click()}>
+          {uploading ? '…' : '+ add'}
+        </div>
       </div>
     </>
   )

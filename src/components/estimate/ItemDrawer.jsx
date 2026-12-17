@@ -179,7 +179,7 @@ export default function ItemDrawer({
         {/* Media */}
         <div className="sec">
           <span className="ey">Media</span>
-          <DrawerGallery item={item} media={media}
+          <DrawerGallery media={media}
             onAddMedia={onAddMedia} onDeleteMedia={onDeleteMedia}
             onReplaceMedia={onReplaceMedia} onSetPrimary={onSetPrimary}
             onOpenLightbox={onOpenLightbox}

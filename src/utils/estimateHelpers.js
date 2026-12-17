@@ -40,6 +40,11 @@ export function getScore(it)  { return it.inspection_line_items?.item_score ?? n
 export function getNotes(it)  { return it.inspection_line_items?.notes ?? '' }
 export function getAvail(it)  { return it.inspection_line_items?.availability_status ?? '' }
 
+// Where a line's photos and videos live. A line from the inspection shares the
+// finding's media (line_item_id); a line added on the workbench has no finding,
+// so its media is filed under the estimate line itself.
+export function mediaKey(it) { return it.line_item_id || it.id }
+
 export function maxSort(items) { return items.length ? Math.max(...items.map(i => i.sort_order || 0)) : 0 }
 
 // "3d", "5h", "just now" — a duration you can read at a glance rather than a

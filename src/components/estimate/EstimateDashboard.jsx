@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { fmt, itemTot, getScore, barCol, ago, costKind, isCosted, sentAmount } from '../../utils/estimateHelpers'
+import { fmt, itemTot, getScore, barCol, ago, costKind, isCosted, sentAmount, mediaKey } from '../../utils/estimateHelpers'
 import { HIGH_VALUE_VIDEO_THRESHOLD } from '../../utils/proofVideo'
 
 // Four cards, one question each:
@@ -22,7 +22,7 @@ export default function EstimateDashboard({ items, mediaMap, openQueryCount = 0,
       if (score != null) { ss += score; scoredCount++ }
       if (score != null && score <= 3) rep++; else if (score != null && score <= 6) rpr++; else if (score != null) ok++
       if (it.status === 'disputed') dp++
-      const itMedia = mediaMap[it.line_item_id] || []
+      const itMedia = mediaMap[mediaKey(it)] || []
       const photos = itMedia.filter(m => m.type !== 'video' && !/\.(mp4|mov|webm)$/i.test(m.url)).length
       if (!photos && it.status !== 'excluded' && it.status !== 'removed') ng++
       if (it.status !== 'excluded' && it.status !== 'removed') {
