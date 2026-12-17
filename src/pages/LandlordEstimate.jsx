@@ -665,7 +665,7 @@ export default function LandlordEstimate() {
     setVersionSnapshotMissing(!!v.version_snapshot_missing)
     setItems(prev => (v.items || []).map(item => ({
       ...item,
-      _photos: media[item.line_item_id] || (keepPhotos ? prev.find(p => p.id === item.id)?._photos : null) || [],
+      _photos: media[item.line_item_id || item.id] || (keepPhotos ? prev.find(p => p.id === item.id)?._photos : null) || [],
     })))
     setDisputes(v.disputes || [])
     setInspection(v.inspection)

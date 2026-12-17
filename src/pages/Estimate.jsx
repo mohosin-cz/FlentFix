@@ -7,7 +7,7 @@ import VersionsDrawer from '../components/estimate/VersionsDrawer'
 import BulkBar, { SelBox } from '../components/estimate/BulkBar'
 import { MediaLightbox, TypeSeg, ScoreChip, MediaCell, FilterSelect } from '../components/estimate/parts'
 import { CSS } from '../components/estimate/workbenchCss'
-import { uiType, dbType, tc, fmt, itemTot, getScore, needsPricing, invPrice, maxSort, isCosted, isActuals, bulkTargets } from '../utils/estimateHelpers'
+import { uiType, dbType, tc, fmt, itemTot, getScore, needsPricing, invPrice, maxSort, isCosted, isActuals, bulkTargets, mediaKey } from '../utils/estimateHelpers'
 import { useNavigate, useParams } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { reconcileEstimate, resolveInspectionWithData } from '../utils/generateEstimate'
@@ -157,12 +157,22 @@ function EstimateWorkbenchInner() {
   }, [])
 
   const loadMedia = useCallback(async (itemsList) => {
-    const ids = (itemsList || itemsRef.current).map(i => i.line_item_id).filter(Boolean)
-    if (!ids.length) { setMediaMap({}); return }
-    const { data } = await supabase.from('line_item_media').select('id,line_item_id,url,type,is_proof_video').in('line_item_id', ids).order('id', { ascending: true })
-    if (data) {
+    // A line that came from the inspection keeps its media on the inspection
+    // finding (line_item_id). A line added here on the workbench has no
+    // finding, so its media hangs off the estimate line itself
+    // (estimate_item_id). Both land in one map, keyed by mediaKey(item).
+    const list = itemsList || itemsRef.current
+    const ids = list.map(i => i.line_item_id).filter(Boolean)
+    const ownIds = list.filter(i => !i.line_item_id).map(i => i.id)
+    if (!ids.length && !ownIds.length) { setMediaMap({}); return }
+    const cols = 'id,line_item_id,estimate_item_id,url,type,is_proof_video'
+    const [a, b] = await Promise.all([
+      ids.length ? supabase.from('line_item_media').select(cols).in('line_item_id', ids).order('id', { ascending: true }) : { data: [] },
+      ownIds.length ? supabase.from('line_item_media').select(cols).in('estimate_item_id', ownIds).order('id', { ascending: true }) : { data: [] },
+    ])
+    if (a.data && b.data) {
       const map = {}
-      data.forEach(m => { if (!map[m.line_item_id]) map[m.line_item_id]=[]; map[m.line_item_id].push(m) })
+      ;[...a.data, ...b.data].forEach(m => { const k = m.line_item_id || m.estimate_item_id; if (!map[k]) map[k]=[]; map[k].push(m) })
       setMediaMap(map)
     }
   }, [])
@@ -237,47 +247,59 @@ function EstimateWorkbenchInner() {
   useEffect(() => { loadData() }, [loadData])
 
 
-  function updateMediaList(lineItemId, fn) {
-    setMediaMap(p => ({ ...p, [lineItemId]: fn(p[lineItemId]||[]) }))
+  function updateMediaList(key, fn) {
+    setMediaMap(p => ({ ...p, [key]: fn(p[key]||[]) }))
+  }
+  // Which column a new media row for this line goes under.
+  const mediaOwner = item => item.line_item_id ? { line_item_id: item.line_item_id } : { estimate_item_id: item.id }
+  const rowKey = m => m.line_item_id || m.estimate_item_id
+  const mediaFail = (what, e) => {
+    console.error(`[${what}]`, e?.message || e)
+    setSaveError({ text: `Could not ${what} — ${e?.message || 'upload failed'}. Try again.`, retry: null })
   }
 
-  async function handleAddMedia(lineItemId, files) {
+  async function handleAddMedia(item, files) {
     if (blockedFinal()) return
+    const key = mediaKey(item)
     for (const file of files) {
-      const baseName = `workbench/${lineItemId}/${Date.now()}`
+      const baseName = `workbench/${key}/${Date.now()}`
       let publicUrl
       try { publicUrl = await uploadMedia(supabase, file, baseName); if (!publicUrl) continue }
-      catch (e) { console.error('[addMedia]', e.message); continue }
+      catch (e) { mediaFail('add the file', e); continue }
       const type = file.type.startsWith('video') ? 'video' : 'image'
-      const { data: row } = await supabase.from('line_item_media').insert({ line_item_id: lineItemId, url: publicUrl, type }).select().single()
-      if (row) updateMediaList(lineItemId, prev => [...prev, row])
+      const { data: row, error } = await supabase.from('line_item_media').insert({ ...mediaOwner(item), url: publicUrl, type }).select().single()
+      if (error) { mediaFail('add the file', error); continue }
+      if (row) updateMediaList(key, prev => [...prev, row])
     }
   }
 
   async function handleDeleteMedia(m) {
     if (blockedFinal()) return
     if (!window.confirm('Delete this file?')) return
-    await supabase.from('line_item_media').delete().eq('id', m.id)
+    const { error } = await supabase.from('line_item_media').delete().eq('id', m.id)
+    if (error) { mediaFail('delete the file', error); return }
     const sp = m.url.split('/object/public/inspection-media/')[1]
     if (sp) await supabase.storage.from('inspection-media').remove([decodeURIComponent(sp)])
-    updateMediaList(m.line_item_id, prev => prev.filter(x => x.id !== m.id))
+    updateMediaList(rowKey(m), prev => prev.filter(x => x.id !== m.id))
   }
 
   async function handleReplaceMedia(m, file) {
     if (blockedFinal()) return
-    const baseName = `workbench/${m.line_item_id}/${Date.now()}`
+    const baseName = `workbench/${rowKey(m)}/${Date.now()}`
     let publicUrl
     try { publicUrl = await uploadMedia(supabase, file, baseName); if (!publicUrl) return }
-    catch (e) { console.error('[replaceMedia]', e.message); return }
+    catch (e) { mediaFail('replace the file', e); return }
     const type = file.type.startsWith('video') ? 'video' : 'image'
-    await supabase.from('line_item_media').update({ url: publicUrl, type }).eq('id', m.id)
+    const { error } = await supabase.from('line_item_media').update({ url: publicUrl, type }).eq('id', m.id)
+    if (error) { mediaFail('replace the file', error); return }
     const sp = m.url.split('/object/public/inspection-media/')[1]
     if (sp) await supabase.storage.from('inspection-media').remove([decodeURIComponent(sp)])
-    updateMediaList(m.line_item_id, prev => prev.map(x => x.id===m.id ? { ...x, url:publicUrl, type } : x))
+    updateMediaList(rowKey(m), prev => prev.map(x => x.id===m.id ? { ...x, url:publicUrl, type } : x))
   }
 
-  async function handleSetPrimary(lineItemId, target) {
+  async function handleSetPrimary(item, target) {
     if (blockedFinal()) return
+    const lineItemId = mediaKey(item)
     const list = mediaMap[lineItemId] || []
     if (list.length < 2) return
     const primary = list[0]
@@ -293,8 +315,9 @@ function EstimateWorkbenchInner() {
     }))
   }
 
-  async function handleAddProofVideo(lineItemId, file) {
+  async function handleAddProofVideo(item, file) {
     if (blockedFinal()) return
+    const lineItemId = mediaKey(item)
     try {
       await validateProofVideo(file)
     } catch (err) {
@@ -303,8 +326,9 @@ function EstimateWorkbenchInner() {
     const baseName = `workbench/${lineItemId}/${Date.now()}_proof`
     let publicUrl
     try { publicUrl = await uploadMedia(supabase, file, baseName); if (!publicUrl) return }
-    catch (e) { console.error('[addProofVideo]', e.message); return }
-    const { data: row } = await supabase.from('line_item_media').insert({ line_item_id: lineItemId, url: publicUrl, type: 'video', is_proof_video: true }).select().single()
+    catch (e) { mediaFail('add the proof video', e); return }
+    const { data: row, error } = await supabase.from('line_item_media').insert({ ...mediaOwner(item), url: publicUrl, type: 'video', is_proof_video: true }).select().single()
+    if (error) { mediaFail('add the proof video', error); return }
     if (row) updateMediaList(lineItemId, prev => [...prev, row])
   }
 
@@ -897,7 +921,7 @@ function EstimateWorkbenchInner() {
     }
 
     if (flagF !== 'all') {
-      const media  = mediaMap[it.line_item_id] || []
+      const media  = mediaMap[mediaKey(it)] || []
       const photos = media.filter(m => m.type !== 'video' && !/\.(mp4|mov|webm)$/i.test(m.url)).length
       if (flagF === 'nophoto' && photos > 0) return false
       if (flagF === 'noproof') {
@@ -1442,7 +1466,7 @@ function EstimateWorkbenchInner() {
                           isQNew ? 'q-new' : '',
                           sel.has(item.id) ? 'is-sel' : '',
                         ].filter(Boolean).join(' ')
-                        const media    = mediaMap[item.line_item_id] || []
+                        const media    = mediaMap[mediaKey(item)] || []
 
                         return (
                           <div key={item.id} id={`row-${item.id}`} className={rowCls}
@@ -1585,18 +1609,18 @@ function EstimateWorkbenchInner() {
             key={pinnedId}
             key={drawerItem.id}
             item={drawerItem}
-            media={mediaMap[drawerItem.line_item_id] || []}
+            media={mediaMap[mediaKey(drawerItem)] || []}
             allItems={navigable}
             itemIndex={drawerIdx}
             onClose={() => setPinnedId(null)}
             onNavigate={navigateDrawer}
             onUpdate={isLocked ? () => {} : updateItem}
-            onAddMedia={isLocked ? () => {} : files => handleAddMedia(drawerItem.line_item_id, files)}
-            onAddProofVideo={isLocked ? () => {} : file => handleAddProofVideo(drawerItem.line_item_id, file)}
+            onAddMedia={isLocked ? () => {} : files => handleAddMedia(drawerItem, files)}
+            onAddProofVideo={isLocked ? () => {} : file => handleAddProofVideo(drawerItem, file)}
             onDeleteMedia={isLocked ? () => {} : handleDeleteMedia}
             onReplaceMedia={isLocked ? () => {} : handleReplaceMedia}
-            onSetPrimary={isLocked ? () => {} : m => handleSetPrimary(drawerItem.line_item_id, m)}
-            onOpenLightbox={idx => setLightbox({ urls:(mediaMap[drawerItem.line_item_id]||[]).map(m=>m.url), idx })}
+            onSetPrimary={isLocked ? () => {} : m => handleSetPrimary(drawerItem, m)}
+            onOpenLightbox={idx => setLightbox({ urls:(mediaMap[mediaKey(drawerItem)]||[]).map(m=>m.url), idx })}
             userEmail={userEmail}
             estimateId={id}
             readOnly={isLocked}
