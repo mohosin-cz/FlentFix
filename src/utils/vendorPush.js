@@ -111,6 +111,9 @@ export const KIND_LABEL = {
   wo_sent_back: 'Item sent back',
   leave_decided: 'Leave decided',
   payslip_ready: 'Payslip ready',
+  expense_decided: 'Expense claim decided',
+  expense_paid: 'Reimbursement paid',
+  budget_topup: 'Budget given or topped up',
   test: 'Test',
   custom: 'Custom',
 }
