@@ -30,6 +30,16 @@ export const NO_INVOICE_REASONS = {
   other:                  'Other',
 }
 
+// Why a property may move past the estimate with none. Mirrors
+// no_estimate_label() / property_skip_estimate (journey_no_estimate.sql).
+const NO_ESTIMATE_REASONS = {
+  no_repairs_needed:       'No repair work needed',
+  landlord_doing_repairs:  'Landlord is doing the repairs',
+  setup_only:              'Setup only — furnishing and utilities',
+  estimated_outside_pulse: 'Estimate done outside Pulse',
+  other:                   'Other',
+}
+
 const who = (email) => (email === 'stage' ? 'Stage' : (email || '').split('@')[0] || 'someone')
 function when(at) {
   if (!at) return ''
@@ -98,6 +108,22 @@ export function NoInvoiceFlag({ ni }) {
   )
 }
 
+// The property moved past the estimate with none, and this is why.
+export function NoEstimateFlag({ ne }) {
+  const label = NO_ESTIMATE_REASONS[ne.reason] || ne.label || ne.reason
+  return (
+    <span title={`${label}${ne.note ? ` — ${ne.note}` : ''} · ${who(ne.by)}, ${when(ne.at)}`}
+      style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '3px 10px', borderRadius: 8, maxWidth: '100%',
+               border: '1px solid rgba(200,150,62,0.45)', background: 'rgba(200,150,62,0.10)', fontFamily: MONO, fontSize: 11.5, color: 'var(--accent, #c8963e)' }}>
+      <b style={{ whiteSpace: 'nowrap' }}>No estimate</b>
+      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--text, #e8e8f0)' }}>
+        {label}{ne.note ? ` — ${ne.note}` : ''}
+      </span>
+      <span style={{ whiteSpace: 'nowrap', color: 'var(--text-muted, #6b6d82)' }}>· {who(ne.by)}</span>
+    </span>
+  )
+}
+
 // controlsOnly: render just the row of controls (for the journey bar, which
 // shows who marked each milestone itself). onData hands every fresh milestone
 // state up; onChange fires after a mark, undo or tick lands.
@@ -115,6 +141,8 @@ export default function MilestoneStrip({ pid, controlsOnly = false, onData, onCh
   const [hoMoving, setHoMoving] = useState(false)
   const [noInv, setNoInv] = useState(false)        // "close without invoice" open
   const [noInvReason, setNoInvReason] = useState('')
+  const [noEst, setNoEst] = useState(false)        // "no estimate needed" open
+  const [noEstReason, setNoEstReason] = useState('')
 
   // What Stage says. Stage's dates are the source of truth; a date set here
   // stays in Pulse (nothing is written back), and "Use Stage's" hands it back.
@@ -183,6 +211,16 @@ export default function MilestoneStrip({ pid, controlsOnly = false, onData, onCh
     if (error) { setErr(error.message); return }
     setState({ loading: false, error: null, data })
     setNote(''); setNoInv(false); setNoInvReason('')
+    onChange && onChange()
+  }
+
+  async function skipEstimate() {
+    setErr(null); setBusy(true)
+    const { data, error } = await supabase.rpc('property_skip_estimate', { p_pid: pid, p_reason: noEstReason, p_note: note || null })
+    setBusy(false)
+    if (error) { setErr(error.message); return }
+    setState({ loading: false, error: null, data })
+    setNote(''); setNoEst(false); setNoEstReason('')
     onChange && onChange()
   }
 
@@ -315,6 +353,29 @@ export default function MilestoneStrip({ pid, controlsOnly = false, onData, onCh
             <button type="button" disabled={busy} onClick={() => navigate(`/properties/${pid}/work-orders/report`)} style={btn(true)}>Open report &amp; send to Slack ›</button>
             <button type="button" disabled={busy} onClick={() => act('mark', due)} style={btn(false)}>Mark shared</button>
           </>
+        ) : due === 'estimate_final' && noEst ? (
+          // No estimate for this property: say why, and the journey moves on.
+          <>
+            <span style={{ fontFamily: MONO, fontSize: 12, color: 'var(--text-dim, #9394a8)' }}>Why no estimate?</span>
+            <select value={noEstReason} onChange={e => setNoEstReason(e.target.value)} style={input} aria-label="Why no estimate">
+              <option value="">Pick a reason</option>
+              {Object.entries(NO_ESTIMATE_REASONS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+            </select>
+            <input value={note} onChange={e => setNote(e.target.value)} maxLength={500} placeholder={noEstReason === 'other' ? 'Say why (required)' : 'Note (optional)'} style={{ ...input, flex: '1 1 200px', minWidth: 0 }} aria-label="Note" />
+            {(() => {
+              const ok = noEstReason && (noEstReason !== 'other' || note.trim().length >= 5)
+              return <button type="button" disabled={!ok || busy} onClick={skipEstimate} style={{ ...btn(true), opacity: ok ? 1 : 0.5 }}>Move ahead without an estimate</button>
+            })()}
+            <button type="button" onClick={() => { setNoEst(false); setNoEstReason(''); setNote('') }} style={btn(false)}>Cancel</button>
+            <span style={{ flexBasis: '100%', fontFamily: MONO, fontSize: 11.5, color: 'var(--amber, #c8963e)' }}>
+              ⚠ This unlocks the setup date, utilities and work orders with no estimate and no landlord approval on record. The reason stays on the property.
+            </span>
+          </>
+        ) : due === 'estimate_final' ? (
+          <>
+            <button type="button" disabled={busy} onClick={() => act('mark', due)} style={btn(true)}>{STEPS[due].action}</button>
+            {state.data.can_skip_estimate && <button type="button" disabled={busy} onClick={() => setNoEst(true)} style={btn(false)}>No estimate needed…</button>}
+          </>
         ) : due ? (
           <button type="button" disabled={busy} onClick={() => act('mark', due)} style={btn(true)}>{STEPS[due].action}</button>
         ) : (
@@ -323,6 +384,8 @@ export default function MilestoneStrip({ pid, controlsOnly = false, onData, onCh
             {state.data.no_invoice && <NoInvoiceFlag ni={state.data.no_invoice} />}
           </>
         )}
+
+        {state.data.no_estimate && <NoEstimateFlag ne={state.data.no_estimate} />}
 
         {setup?.done && !setupClosed && !moving && due !== 'setup_date' && (
           <button type="button" onClick={() => { setMoving(true); setDate(setup.date || '') }} style={btn(false)}>Move setup date</button>
