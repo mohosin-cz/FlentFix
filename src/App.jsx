@@ -16,6 +16,8 @@ import SetupCalendar from './pages/SetupCalendar'
 import ExploreRecord from './pages/ExploreRecord'
 import VisitLog from './pages/VisitLog'
 import NotificationSettings from './pages/NotificationSettings'
+import McpSettings from './pages/McpSettings'
+import OAuthConsent from './pages/OAuthConsent'
 import Meetings from './pages/Meetings'
 import MeetingRoom from './pages/MeetingRoom'
 import PushBridge from './components/alerts/PushBridge'
@@ -120,6 +122,9 @@ export default function App() {
           <Route path="/meetings" element={<ProtectedRoute><Meetings /></ProtectedRoute>} />
           <Route path="/meetings/:id" element={<ProtectedRoute><MeetingRoom /></ProtectedRoute>} />
           <Route path="/settings/notifications" element={<ProtectedRoute><NotificationSettings /></ProtectedRoute>} />
+          <Route path="/settings/mcp" element={<ProtectedRoute><McpSettings /></ProtectedRoute>} />
+          {/* reached from Supabase's OAuth server; sends to /login itself so the request survives sign-in */}
+          <Route path="/oauth/consent" element={<OAuthConsent />} />
           <Route path="/team/load" element={<ProtectedRoute><TeamLoad /></ProtectedRoute>} />
           <Route
             path="/inspections/new"

@@ -196,6 +196,7 @@ function Panel({ phone, onClose, inbox, fresh }) {
       {link('Alert window →', '/alerts')}
       {link('Your day →', '/digest')}
       {link('Settings', '/settings/notifications')}
+      {link('Claude', '/settings/mcp')}
     </div>
   )
 
