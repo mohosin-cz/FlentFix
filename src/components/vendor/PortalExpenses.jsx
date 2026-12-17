@@ -258,6 +258,7 @@ function BillRow({ e, token, onChanged }) {
         </span>
       </div>
       {changed && <div style={{ fontSize: 12, color: C.dim }}>You claimed {rupee(e.amount)}; the office accepted {rupee(e.approved_amount)}.</div>}
+      {e.edited_by && <div style={{ fontSize: 12, color: C.dim }}>The office corrected the details on this bill{e.original && num(e.original.amount) !== num(e.amount) ? ` (you entered ${rupee(e.original.amount)})` : ''}.</div>}
       {e.review_note && <Note tone={e.status === 'rejected' ? 'warn' : 'info'}>{e.reviewed_by ? `${e.reviewed_by}: ` : ''}{e.review_note}</Note>}
       {e.status === 'paid' && (
         <div style={{ fontSize: 12, color: M.green, fontFamily: MONO }}>
