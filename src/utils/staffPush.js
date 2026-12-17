@@ -18,7 +18,7 @@ import { VAPID_PUBLIC_KEY } from './attendPush'   // one VAPID pair for the whol
 export const CATEGORIES = [
   { key: 'estimates',   label: 'Estimates & landlords', hint: 'Landlord approved, asked a question or commented · estimate decided · estimate not opened' },
   { key: 'setups',      label: 'Setups & handovers',    hint: 'Setup or handover tomorrow · dates set or moved (incl. from Stage) · QC, handover, Wi-Fi/RO/pest steps' },
-  { key: 'work',        label: 'Work orders & vendors', hint: 'Vendor marked done · item sent back twice · vendor due tomorrow · leave requests' },
+  { key: 'work',        label: 'Work orders & vendors', hint: 'Vendor marked done · item sent back twice · vendor due tomorrow · leave requests · expense claims and budgets running out' },
   { key: 'properties',  label: 'Properties',            hint: 'Assigned to you · journey steps · new PIDs in the Holy Grail · PIDs made without an inspection' },
   { key: 'meetings',    label: 'Meetings',              hint: 'A meeting today · starting in 15 minutes · scheduled, moved or cancelled' },
   { key: 'tasks',       label: 'Tasks & requests',      hint: 'Given to you · due soon · overdue · blocked · done · comments' },

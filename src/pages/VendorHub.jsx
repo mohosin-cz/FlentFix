@@ -11,6 +11,7 @@ import AttendanceTab from './vendors/AttendanceTab'
 import PayrollTab from './vendors/PayrollTab'
 import AssetsTab from './vendors/AssetsTab'
 import LeaveTab from './vendors/LeaveTab'
+import ExpensesTab from './vendors/ExpensesTab'
 import NotifyTab from './vendors/NotifyTab'
 import HomeMark from '../components/HomeMark'
 
@@ -21,6 +22,7 @@ const TABS = [
   { key: 'attendance', label: 'Attendance', Comp: AttendanceTab },
   { key: 'leave',      label: 'Leave',      Comp: LeaveTab },
   { key: 'payroll',    label: 'Payroll',    Comp: PayrollTab },
+  { key: 'expenses',   label: 'Expenses',   Comp: ExpensesTab },
   { key: 'assets',     label: 'Assets',     Comp: AssetsTab },
   { key: 'notify',     label: 'Notifications', Comp: NotifyTab },
   { key: 'exit',       label: 'Exit',       Comp: null },
@@ -58,6 +60,7 @@ export default function VendorHub() {
   const [showReq, setShowReq] = useState(false)
   const [reqCount, setReqCount] = useState(0)
   const [leaveCount, setLeaveCount] = useState(0)
+  const [expCount, setExpCount] = useState(0)
   const phone = useIsMobile(640)
 
   useEffect(() => {
@@ -76,6 +79,18 @@ export default function VendorHub() {
       .subscribe()
     return () => { supabase.removeChannel(ch) }
   }, [])
+
+  // Bills waiting to be checked, on the tab itself. Re-counted when the page
+  // is looked at again, since a vendor files them from a phone somewhere else.
+  useEffect(() => {
+    let alive = true
+    const count = () => supabase.from('vendor_expenses').select('id', { count: 'exact', head: true })
+      .eq('status', 'submitted').then(({ count: n, error }) => { if (alive && !error) setExpCount(n || 0) })
+    count()
+    window.addEventListener('focus', count)
+    const timer = setInterval(count, 60000)
+    return () => { alive = false; window.removeEventListener('focus', count); clearInterval(timer) }
+  }, [tab])
 
   const ActiveComp = TABS[tab].Comp
 
@@ -111,7 +126,7 @@ export default function VendorHub() {
       </header>
 
       <div style={{ position: 'sticky', top: 'calc(env(safe-area-inset-top) + 56px)', zIndex: 90 }}>
-        <TabBar tabs={TABS.map(t => (t.key === 'leave' && leaveCount ? `${t.label} · ${leaveCount}` : t.label))} active={tab} onChange={setTab} variant="nav" />
+        <TabBar tabs={TABS.map(t => (t.key === 'leave' && leaveCount ? `${t.label} · ${leaveCount}` : t.key === 'expenses' && expCount ? `${t.label} · ${expCount}` : t.label))} active={tab} onChange={setTab} variant="nav" />
       </div>
 
       <div style={{ flex: 1, padding: '16px', paddingBottom: 'calc(80px + env(safe-area-inset-bottom))' }}>

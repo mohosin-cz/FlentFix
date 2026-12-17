@@ -645,6 +645,9 @@ const AUTO_HELP = {
   wo_sent_back: 'When an item they marked done is sent back.',
   leave_decided: 'When their leave is approved or declined.',
   payslip_ready: 'When a month’s payslip becomes visible to them.',
+  expense_decided: 'When a bill or claim they filed is approved or rejected.',
+  expense_paid: 'When an approved claim is paid out.',
+  budget_topup: 'When they are given a budget, or it is topped back up.',
 }
 function SettingsPanel({ settings, reload }) {
   const [busy, setBusy] = useState('')

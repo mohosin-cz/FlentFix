@@ -16,7 +16,7 @@ import { supabase } from '../../lib/supabase'
 
 const MONO = 'var(--font-mono, monospace)'
 
-export default function SitePicker({ token, value, onChange }) {
+export default function SitePicker({ token, value, onChange, title = 'Which property are you at?' }) {
   const [sites, setSites] = useState(null)     // null = loading
   const [failed, setFailed] = useState(false)
   const [mode, setMode] = useState('pick')     // pick · search · type
@@ -89,7 +89,7 @@ export default function SitePicker({ token, value, onChange }) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-      <div style={{ fontSize: 13, fontWeight: 700 }}>Which property are you at?</div>
+      {title && <div style={{ fontSize: 13, fontWeight: 700 }}>{title}</div>}
 
       {mode === 'pick' && (
         <>

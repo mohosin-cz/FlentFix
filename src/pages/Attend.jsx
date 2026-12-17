@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback } from 'react'
 import { supabase, anonSupabase } from '../lib/supabase'
 import PortalPayroll from '../components/vendor/PortalPayroll'
 import PortalLeave, { LeaveTodayBanner } from '../components/vendor/PortalLeave'
+import PortalExpenses from '../components/vendor/PortalExpenses'
 import { rangeLabel, payLine, unseenDecisions } from '../utils/leave'
 import { Field, Input } from '../components/ui'
 import { getPosition, fmtTime, fmtDate, fmtDuration, fmtElapsed, fmtBreakLeft, maskAccount, initials, avatarColor } from '../utils/vendorHub'
@@ -241,7 +242,7 @@ function WoCard({ w, onOpen }) {
 // besides punching, and the middle of a three-up bar is the easiest reach on a
 // phone. Profile moves right: it is looked at rarely.
 // Leave sits beside Payroll: both are about time paid for.
-const PORTAL_TABS = [{ key: 'time', label: 'Time', icon: '⏱' }, { key: 'wo', label: 'WO', icon: '▤' }, { key: 'payroll', label: 'Payroll', icon: '₹' }, { key: 'leave', label: 'Leave', icon: '◐' }, { key: 'profile', label: 'Profile', icon: '☰' }]
+const PORTAL_TABS = [{ key: 'time', label: 'Time', icon: '⏱' }, { key: 'wo', label: 'WO', icon: '▤' }, { key: 'payroll', label: 'Payroll', icon: '₹' }, { key: 'leave', label: 'Leave', icon: '◐' }, { key: 'claims', label: 'Claims', icon: '🧾' }, { key: 'profile', label: 'Profile', icon: '☰' }]
 // The WO tab only exists for vendors who have been given work. A dead tab a
 // cleaner never has anything in is a permanent question they cannot answer.
 function PortalNav({ tab, onTab, woCount, dots = {} }) {
@@ -1140,6 +1141,8 @@ export default function Attend() {
 
           {/* ── LEAVE ────────────────────────────────────────────────────── */}
           {tab === 'leave' && <PortalLeave token={tokenRef.current} status={leave} error={leaveErr} reload={loadLeave} />}
+
+          {tab === 'claims' && <PortalExpenses token={tokenRef.current} />}
 
           {/* ── PAYROLL ──────────────────────────────────────────────────── */}
           {tab === 'payroll' && (
