@@ -2,8 +2,8 @@ import { useState, useEffect, useCallback, useMemo } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
 import { useIsMobile } from '../../hooks/useIsMobile'
-import { initials, avatarColor, signedDocUrls } from '../../utils/vendorHub'
-import { isPdfPath } from '../../utils/assetFiles'
+import { initials, avatarColor, signedDocUrls, signedDocUrl } from '../../utils/vendorHub'
+import { isPdfPath, typeForPath } from '../../utils/assetFiles'
 import DocViewer from '../../components/vendor/DocViewer'
 import SearchField from '../../components/vendor/SearchField'
 import { CATEGORY, METHOD, M, statusOf, num, rupee, todayIST, dayLabel, whenLabel, budgetUse, budgetTone } from '../../utils/expenses'
@@ -162,9 +162,145 @@ function Docs({ paths }) {
   )
 }
 
+// ── checks ─────────────────────────────────────────────────────────────────
+// What attendance says about a claim. Vendors punch in at every property they
+// go to, so a claim against a property on a day can be checked against where
+// they actually were.
+function attendanceRead(e) {
+  const a = e.att
+  if (!a) return null
+  const sites = (a.sites || []).map(s => `${s.name || 'PID ' + s.pid} (${s.at})`).join(', ')
+  if (a.on_leave) return { tone: 'warn', short: 'On leave', text: <><b>On approved leave that day.</b>{sites ? ` Attendance shows: ${sites}.` : ' No attendance either.'}</> }
+  if (a.state === 'match') return { tone: 'ok', short: 'Was there', text: <><b>Attendance confirms it.</b> Punched in at this property at {a.at} that day.</> }
+  if (a.state === 'other') return { tone: 'warn', short: 'Not at this PID', text: <><b>Attendance does not match.</b> That day they punched in at {sites || 'another place'} — not at PID {e.pid}.</> }
+  if (a.state === 'none') return { tone: 'amber', short: 'No attendance', text: <><b>No attendance that day.</b> They did not punch in anywhere on {dayLabel(e.spent_on)}.</> }
+  // no property on the claim: nothing to match, but where they were is still useful
+  if (sites) return { tone: 'info', short: '', text: <>No property on this claim. That day they punched in at {sites}.</> }
+  return { tone: 'info', short: '', text: <>No property on this claim, and no attendance that day.</> }
+}
+
+// Copy a claim's bill files into the property's own bill store, so the payment
+// row carries the invoice the same way a hand-logged payment does.
+async function copyBillsToProperty(paths, pid) {
+  const out = []
+  for (const path of paths || []) {
+    const url = await signedDocUrl(supabase, path, 300)
+    const res = await fetch(url)
+    if (!res.ok) throw new Error('Could not read the bill file')
+    const blob = await res.blob()
+    const ext = (path.split('.').pop() || 'bin').toLowerCase()
+    const mime = typeForPath(path) || blob.type || 'application/octet-stream'
+    const dest = `${pid}/${crypto.randomUUID()}.${ext}`
+    const { error } = await supabase.storage.from('property-bills').upload(dest, blob, { contentType: mime, upsert: false })
+    if (error) throw error
+    out.push({ path: dest, filename: `vendor-bill.${ext}`, mime, size: String(blob.size) })
+  }
+  return out
+}
+
+// A claim against a property and that property's payment log.
+function PaymentLog({ e, onChanged }) {
+  const [busy, setBusy] = useState('')
+  const [err, setErr] = useState('')
+  if (!e.pid || e.status === 'rejected') return null
+  const ready = e.status === 'approved' || e.status === 'paid'
+  const where = e.property || `PID ${e.pid}`
+
+  async function add() {
+    setBusy('add'); setErr('')
+    try {
+      const bills = await copyBillsToProperty(e.docs, e.pid)
+      const { error } = await supabase.rpc('vendor_expense_log_payment', { p_id: e.id, p_bills: bills })
+      if (error) throw error
+      onChanged(true)
+    } catch (x) { setErr(x.message || 'Could not add it') }
+    setBusy('')
+  }
+  async function link(id) {
+    setBusy(id ? 'link' : 'unlink'); setErr('')
+    const { error } = await supabase.rpc('vendor_expense_link_payment', { p_id: e.id, p_payment: id })
+    setBusy('')
+    if (error) { setErr(error.message); return }
+    onChanged(true)
+  }
+
+  if (e.payment) {
+    return (
+      <Warn tone="ok">
+        <b>In {where}’s payment log.</b> {rupee(e.payment.amount)} · {e.payment.payee}{e.payment.paid_on ? ` · ${dayLabel(e.payment.paid_on)}` : ''}.{' '}
+        <a href={`/properties/${e.pid}/payments`} style={{ color: C.accent }}>Open the log</a>
+        {' · '}<button type="button" onClick={() => link(null)} disabled={!!busy} style={{ background: 'none', border: 'none', padding: 0, color: C.muted, cursor: 'pointer', fontSize: 12, textDecoration: 'underline', fontFamily: F }}>not this one</button>
+        {err && <div style={{ color: M.red, marginTop: 4 }}>{err}</div>}
+      </Warn>
+    )
+  }
+  const m = e.payment_match
+  return (
+    <Warn tone={ready ? 'amber' : 'info'}>
+      <div><b>Not in {where}’s payment log.</b> {ready ? 'This spend is not counted against the property yet.' : 'Once verified, it can be added to the property’s spend in one step.'}</div>
+      {m && (
+        <div style={{ marginTop: 5 }}>
+          A payment already there looks like it: <b>{rupee(m.amount)}</b> · {m.payee || 'no payee'}{m.paid_on ? ` · ${dayLabel(m.paid_on)}` : ''}{m.description ? ` · ${m.description}` : ''}{m.by ? ` · logged by ${m.by}` : ''}.
+        </div>
+      )}
+      {ready && (
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
+          {m && <Btn small tone="primary" onClick={() => link(m.id)} disabled={!!busy}>{busy === 'link' ? 'Linking…' : 'Yes, it is that one'}</Btn>}
+          <Btn small tone={m ? undefined : 'primary'} onClick={add} disabled={!!busy}>
+            {busy === 'add' ? 'Adding…' : `${m ? 'No — add' : 'Add'} ${rupee(e.counted)} to PID ${e.pid} with the bill`}
+          </Btn>
+        </div>
+      )}
+      {err && <div style={{ color: M.red, marginTop: 6 }}>{err}</div>}
+    </Warn>
+  )
+}
+
+// Correct what the vendor typed.
+function EditBill({ e, properties, today, onDone, onCancel }) {
+  const [f, setF] = useState({ amount: String(num(e.amount)), category: e.category, spent_on: e.spent_on, pid: e.pid || '', merchant: e.merchant || '', note: e.note || '' })
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const set = (k, v) => setF(x => ({ ...x, [k]: v }))
+  const prop = properties.find(p => p.pid === f.pid.trim())
+  const badPid = f.pid.trim() && !prop
+
+  async function save() {
+    setBusy(true); setErr('')
+    const { error } = await supabase.rpc('vendor_expense_edit', { p_id: e.id, p_amount: Number(f.amount), p_category: f.category, p_spent_on: f.spent_on, p_pid: f.pid.trim() || null, p_merchant: f.merchant.trim() || null, p_note: f.note.trim() || null })
+    setBusy(false)
+    if (error) { setErr(error.message); return }
+    onDone()
+  }
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: 12, border: `1px solid ${C.accent}`, borderRadius: 10 }}>
+      <div style={{ fontSize: 13, fontWeight: 600 }}>Correct the details</div>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+        <Field label="Amount"><input value={f.amount} inputMode="decimal" onChange={ev => set('amount', ev.target.value.replace(/[^0-9.]/g, ''))} style={{ ...inputStyle, fontWeight: 600 }} /></Field>
+        <Field label="What it was for"><Select label="Category" value={f.category} onChange={v => set('category', v)} options={Object.entries(CATEGORY).map(([k, v]) => [k, v.label])} /></Field>
+        <Field label="Spent on"><input type="date" value={f.spent_on} max={today} onChange={ev => set('spent_on', ev.target.value)} style={inputStyle} /></Field>
+        <Field label="Property (PID)" hint={badPid ? undefined : prop ? prop.name : 'Leave empty if it was not for one property'}>
+          <input value={f.pid} list="exp-pids" onChange={ev => set('pid', ev.target.value)} placeholder="PID or name" style={{ ...inputStyle, borderColor: badPid ? M.red : C.border }} />
+          <datalist id="exp-pids">{properties.map(p => <option key={p.pid} value={p.pid}>{p.name}</option>)}</datalist>
+          {badPid && <span style={{ fontSize: 11.5, color: M.red }}>No property with that PID — pick one from the list</span>}
+        </Field>
+        <Field label="Paid to"><input value={f.merchant} maxLength={80} onChange={ev => set('merchant', ev.target.value)} style={inputStyle} /></Field>
+        <Field label="Note"><input value={f.note} maxLength={400} onChange={ev => set('note', ev.target.value)} style={inputStyle} /></Field>
+      </div>
+      {err && <Warn>{err}</Warn>}
+      <div style={{ display: 'flex', gap: 8 }}>
+        <Btn tone="primary" onClick={save} disabled={busy || !(Number(f.amount) > 0) || !f.spent_on || badPid}>{busy ? 'Saving…' : 'Save corrections'}</Btn>
+        <Btn onClick={onCancel} disabled={busy}>Cancel</Btn>
+      </div>
+      <div style={{ fontSize: 11.5, color: C.muted }}>What the vendor first sent is kept, and they see that it was corrected.</div>
+    </div>
+  )
+}
+
 // ── one bill, opened ───────────────────────────────────────────────────────
-function BillSheet({ e, budget, phone, onClose, onChanged, onPay }) {
-  const [mode, setMode] = useState('')          // '' · 'reject'
+function BillSheet({ e, budget, properties, today, phone, onClose, onChanged, onPay }) {
+  const [mode, setMode] = useState('')          // '' · 'reject' · 'edit'
   const [amount, setAmount] = useState(String(num(e.amount)))
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
@@ -173,6 +309,17 @@ function BillSheet({ e, budget, phone, onClose, onChanged, onPay }) {
   const cat = CATEGORY[e.category] || CATEGORY.other
   const amt = Number(amount)
   const changed = amt > 0 && amt !== num(e.amount)
+  const att = attendanceRead(e)
+  const canEdit = (e.status === 'submitted' || e.status === 'approved') && !e.payment
+  const orig = e.original
+  const diffs = orig ? [
+    num(orig.amount) !== num(e.amount) && `amount ${rupee(orig.amount)} → ${rupee(e.amount)}`,
+    orig.category !== e.category && `${(CATEGORY[orig.category] || CATEGORY.other).label} → ${(CATEGORY[e.category] || CATEGORY.other).label}`,
+    orig.spent_on !== e.spent_on && `date ${dayLabel(orig.spent_on)} → ${dayLabel(e.spent_on)}`,
+    (orig.pid || '') !== (e.pid || '') && `property ${orig.pid ? 'PID ' + orig.pid : 'none'} → ${e.pid ? 'PID ' + e.pid : 'none'}`,
+    (orig.merchant || '') !== (e.merchant || '') && `paid to “${orig.merchant || '—'}” → “${e.merchant || '—'}”`,
+    (orig.note || '') !== (e.note || '') && 'note changed',
+  ].filter(Boolean) : []
 
   async function run(fn) {
     setBusy(true); setErr('')
@@ -205,20 +352,28 @@ function BillSheet({ e, budget, phone, onClose, onChanged, onPay }) {
 
       <Docs paths={e.docs} />
 
+      {att && <Warn tone={att.tone}>{att.text}</Warn>}
+
       <div style={{ display: 'flex', flexDirection: 'column', gap: 7, padding: '11px 12px', background: C.input, borderRadius: 10 }}>
         {row('For', `${cat.icon} ${cat.label}`)}
         {row('Paid to', e.merchant)}
         {row('Spent on', dayLabel(e.spent_on, true))}
         {row('Property', e.pid ? `${e.property || ''} (PID ${e.pid})`.trim() : 'Not for one property')}
+        {e.pid && row('Goes to', e.owners?.length ? `${e.owners.join(', ')} — owns this property` : 'No owner on this property — the approvers')}
         {row('Paid from', e.source === 'budget' ? `${budget?.purpose || 'Their'} budget${budget ? ` · ${rupee(budget.balance)} left of ${rupee(budget.limit)}` : ''}` : 'Their own money — to be paid back')}
         {row('Vendor says', e.note)}
+        {e.edited_by && row('Corrected', `by ${e.edited_by} · ${whenLabel(e.edited_at)}${diffs.length ? ' — ' + diffs.join('; ') : ''}`)}
         {num(e.approved_amount) > 0 && num(e.approved_amount) !== num(e.amount) && row('Claimed', `${rupee(e.amount)} — approved ${rupee(e.approved_amount)}`)}
         {e.reviewed_by && row(e.status === 'rejected' ? 'Rejected by' : 'Verified by', `${e.reviewed_by} · ${whenLabel(e.reviewed_at)}`)}
         {row('Note', e.review_note)}
         {e.status === 'paid' && row('Paid', `${dayLabel(e.paid_on, true)} · ${METHOD[e.paid_method] || e.paid_method}${e.paid_reference ? ` · ${e.paid_reference}` : ''} · by ${e.paid_by}`)}
       </div>
 
+      {mode !== 'edit' && <PaymentLog e={e} onChanged={onChanged} />}
+
       {err && <Warn>{err}</Warn>}
+
+      {mode === 'edit' && <EditBill e={e} properties={properties} today={today} onDone={() => onChanged(true)} onCancel={() => setMode('')} />}
 
       {e.status === 'submitted' && mode === '' && (
         <>
@@ -235,6 +390,7 @@ function BillSheet({ e, budget, phone, onClose, onChanged, onPay }) {
               {busy ? 'Saving…' : `✓ ${e.source === 'budget' ? 'Verify' : 'Approve'} ${rupee(amt)}`}
             </Btn>
             <Btn tone="no" onClick={() => { setMode('reject'); setNote('') }} disabled={busy}>Reject…</Btn>
+            {canEdit && <Btn onClick={() => setMode('edit')} disabled={busy}>Correct details</Btn>}
           </div>
           <div style={{ fontSize: 11.5, color: C.muted }}>
             {e.source === 'budget' ? 'Verifying keeps it counted against the budget. Rejecting puts the amount back in the budget.' : 'Approving moves it to To pay. Nothing is paid until you record the payment.'}
@@ -254,14 +410,18 @@ function BillSheet({ e, budget, phone, onClose, onChanged, onPay }) {
         </>
       )}
 
-      {e.status === 'approved' && e.source === 'own' && (
+      {e.status === 'approved' && e.source === 'own' && mode === '' && (
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <Btn tone="primary" onClick={() => onPay([e])}>Record payment of {rupee(e.counted)}</Btn>
+          {canEdit && <Btn onClick={() => setMode('edit')} disabled={busy}>Correct details</Btn>}
           <Btn onClick={reopen} disabled={busy}>Undo approval</Btn>
         </div>
       )}
-      {((e.status === 'approved' && e.source === 'budget') || e.status === 'rejected') && (
-        <div><Btn onClick={reopen} disabled={busy}>{e.status === 'rejected' ? 'Undo rejection' : 'Undo verification'}</Btn></div>
+      {((e.status === 'approved' && e.source === 'budget') || e.status === 'rejected') && mode === '' && (
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          {canEdit && <Btn onClick={() => setMode('edit')} disabled={busy}>Correct details</Btn>}
+          <Btn onClick={reopen} disabled={busy}>{e.status === 'rejected' ? 'Undo rejection' : 'Undo verification'}</Btn>
+        </div>
       )}
     </Sheet>
   )
@@ -457,10 +617,13 @@ function BudgetCard({ b, bills, onAct, onOpenBill }) {
 }
 
 // ── the tab ────────────────────────────────────────────────────────────────
-const QUEUES = [['verify', 'To verify'], ['pay', 'To pay'], ['done', 'Settled'], ['rejected', 'Rejected'], ['all', 'All']]
+const QUEUES = [['verify', 'To verify'], ['pay', 'To pay'], ['unlogged', 'Not in property log'], ['done', 'Settled'], ['rejected', 'Rejected'], ['all', 'All']]
+// verified spend on a property that the property's payment log does not show yet
+const unlogged = (e) => !!e.pid && !e.payment && (e.status === 'approved' || e.status === 'paid')
 const inQueue = (e, q) => q === 'all' ? true
   : q === 'verify' ? e.status === 'submitted'
   : q === 'pay' ? (e.status === 'approved' && e.source === 'own')
+  : q === 'unlogged' ? unlogged(e)
   : q === 'done' ? (e.status === 'paid' || (e.status === 'approved' && e.source === 'budget'))
   : e.status === 'rejected'
 const SORTS = [['new', 'Newest first'], ['old', 'Oldest first'], ['high', 'Amount: high to low'], ['low', 'Amount: low to high']]
@@ -474,6 +637,7 @@ export default function ExpensesTab() {
   const [vendor, setVendor] = useState('')
   const [category, setCategory] = useState('')
   const [source, setSource] = useState('')
+  const [whose, setWhose] = useState('')
   const [sort, setSort] = useState('new')
   const [paying, setPaying] = useState(null)
   const [budgetAct, setBudgetAct] = useState(null)   // { kind, budget }
@@ -507,9 +671,10 @@ export default function ExpensesTab() {
   const budgetById = useMemo(() => Object.fromEntries(budgets.map(b => [b.id, b])), [budgets])
 
   const counts = useMemo(() => {
-    const c = { verify: { n: 0, amt: 0 }, pay: { n: 0, amt: 0, vendors: new Set() } }
+    const c = { verify: { n: 0, amt: 0, mine: 0 }, pay: { n: 0, amt: 0, vendors: new Set() }, unlogged: { n: 0 } }
     for (const e of all) {
-      if (e.status === 'submitted') { c.verify.n++; c.verify.amt += num(e.amount) }
+      if (e.status === 'submitted') { c.verify.n++; c.verify.amt += num(e.amount); if (e.mine) c.verify.mine++ }
+      if (unlogged(e)) c.unlogged.n++
       if (e.status === 'approved' && e.source === 'own') { c.pay.n++; c.pay.amt += num(e.counted); c.pay.vendors.add(e.vendor_id) }
     }
     return c
@@ -523,13 +688,14 @@ export default function ExpensesTab() {
       && (!vendor || e.vendor_id === vendor)
       && (!category || e.category === category)
       && (!source || e.source === source)
+      && (!whose || e.mine)
       && (!term || [e.name, e.ref, e.merchant, e.pid, e.property, e.note, e.trade].some(x => String(x || '').toLowerCase().includes(term))))
     const by = sort === 'old' ? (a, b) => String(a.created_at).localeCompare(String(b.created_at))
       : sort === 'high' ? (a, b) => num(b.counted) - num(a.counted)
       : sort === 'low' ? (a, b) => num(a.counted) - num(b.counted)
       : (a, b) => String(b.created_at).localeCompare(String(a.created_at))
     return out.sort(by)
-  }, [all, queue, q, vendor, category, source, sort])
+  }, [all, queue, q, vendor, category, source, whose, sort])
   const listTotal = list.reduce((t, e) => t + num(e.counted), 0)
 
   // To pay is worked one vendor at a time: one transfer covers all their claims.
@@ -545,10 +711,11 @@ export default function ExpensesTab() {
     for (const e of all) seen.set(e.vendor_id, e.name)
     return [['', 'All vendors'], ...[...seen.entries()].sort((a, b) => a[1].localeCompare(b[1]))]
   }, [all])
-  const filtered = q || vendor || category || source
+  const filtered = q || vendor || category || source || whose
   const opened = openId ? all.find(e => e.id === openId) : null
 
-  const changed = () => { setPaying(null); setBudgetAct(null); setParam({ exp: null }); reload() }
+  // keepOpen: a correction or a payment-log step leaves the bill on screen
+  const changed = (keepOpen) => { setPaying(null); setBudgetAct(null); if (keepOpen !== true) setParam({ exp: null }); reload() }
 
   if (err && !data) return <Warn>{err}</Warn>
   if (!data) return <div aria-busy="true" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>{[76, 260].map((h, i) => <div key={i} style={{ height: h, borderRadius: 12, background: C.panel, opacity: 0.6 }} />)}</div>
@@ -556,6 +723,7 @@ export default function ExpensesTab() {
   const row = (e, n, withVendor = true) => {
     const st = statusOf(e)
     const cat = CATEGORY[e.category] || CATEGORY.other
+    const att = attendanceRead(e)
     return (
       <button key={e.id} type="button" onClick={() => setParam({ exp: e.id })}
         style={{ display: 'flex', alignItems: 'center', gap: 11, width: '100%', textAlign: 'left', padding: '10px 14px', minHeight: 56, background: 'none', border: 'none', borderTop: n ? `1px solid ${C.border}` : 'none', color: C.text, cursor: 'pointer', fontFamily: F }}>
@@ -565,6 +733,9 @@ export default function ExpensesTab() {
             <span style={{ fontSize: 13.5, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%' }}>{withVendor ? e.name : `${cat.label}${e.merchant ? ` · ${e.merchant}` : ''}`}</span>
             {e.source === 'budget' && <Chip ink={M.blue} soft={M.blueSoft}>Budget</Chip>}
             {e.dup && e.status === 'submitted' && <Chip ink={M.amber} soft={M.amberSoft} title={`Same amount and day as ${e.dup}`}>Duplicate?</Chip>}
+            {e.status === 'submitted' && e.pid && att?.short && <Chip ink={att.tone === 'ok' ? M.green : att.tone === 'warn' ? M.red : M.amber} soft={att.tone === 'ok' ? M.greenSoft : att.tone === 'warn' ? M.redSoft : M.amberSoft} title="From the vendor’s attendance that day">{att.tone === 'ok' ? '✓ ' : ''}{att.short}</Chip>}
+            {unlogged(e) && queue !== 'unlogged' && <Chip ink={M.amber} soft={M.amberSoft} title="Not in the property’s payment log yet">Not in PID log</Chip>}
+            {e.edited_by && <Chip ink={M.grey} soft={M.greySoft} title={`Corrected by ${e.edited_by}`}>Corrected</Chip>}
           </span>
           <span style={{ display: 'block', fontSize: 12, color: C.muted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             {withVendor && <>{cat.icon} {cat.label}{e.merchant ? ` · ${e.merchant}` : ''} · </>}{dayLabel(e.spent_on)}{e.pid ? ` · ${e.property || 'PID ' + e.pid}` : ''} · {e.ref}
@@ -583,7 +754,7 @@ export default function ExpensesTab() {
       {err && <Warn>{err}</Warn>}
 
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-        <Stat label="To verify" value={counts.verify.n} sub={counts.verify.n ? rupee(counts.verify.amt) : 'Nothing waiting'} tone={counts.verify.n ? M.amber : undefined}
+        <Stat label="To verify" value={counts.verify.n} sub={counts.verify.n ? `${rupee(counts.verify.amt)}${counts.verify.mine ? ` · ${counts.verify.mine} for you` : ''}` : 'Nothing waiting'} tone={counts.verify.n ? M.amber : undefined}
           on={view === 'bills' && queue === 'verify'} onClick={() => setParam({ view: null, q: 'verify' })} />
         <Stat label="To pay" value={rupee(counts.pay.amt)} sub={counts.pay.n ? `${counts.pay.n} claim${counts.pay.n === 1 ? '' : 's'} · ${counts.pay.vendors.size} vendor${counts.pay.vendors.size === 1 ? '' : 's'}` : 'Nothing owed'} tone={counts.pay.n ? M.blue : undefined}
           on={view === 'bills' && queue === 'pay'} onClick={() => setParam({ view: null, q: 'pay' })} />
@@ -603,7 +774,7 @@ export default function ExpensesTab() {
         <Panel title={QUEUES.find(x => x[0] === queue)[1]} meta={`${list.length} · ${rupee(listTotal)}`}>
           <div style={{ display: 'flex', gap: 6, padding: '10px 14px 0', overflowX: 'auto' }}>
             {QUEUES.map(([k, l]) => {
-              const n = k === 'verify' ? counts.verify.n : k === 'pay' ? counts.pay.n : null
+              const n = k === 'verify' ? counts.verify.n : k === 'pay' ? counts.pay.n : k === 'unlogged' ? counts.unlogged.n : null
               return (
                 <button key={k} type="button" aria-pressed={queue === k} onClick={() => setParam({ q: k })}
                   style={{ flexShrink: 0, minHeight: 34, padding: '0 12px', borderRadius: 17, border: `1px solid ${queue === k ? C.accent : C.border}`, background: queue === k ? 'rgba(200,150,62,0.12)' : 'transparent', color: queue === k ? C.accent : C.dim, fontSize: 12.5, fontWeight: 600, cursor: 'pointer', fontFamily: F }}>
@@ -617,13 +788,15 @@ export default function ExpensesTab() {
             <Select label="Vendor" value={vendor} onChange={setVendor} options={vendorOptions} />
             <Select label="Category" value={category} onChange={setCategory} options={[['', 'All kinds'], ...Object.entries(CATEGORY).map(([k, v]) => [k, v.label])]} />
             <Select label="Paid from" value={source} onChange={setSource} options={[['', 'Own money + budget'], ['own', 'Own money'], ['budget', 'Budget']]} />
+            <Select label="Whose" value={whose} onChange={setWhose} options={[['', 'Everyone’s'], ['mine', 'For me to check']]} />
             <Select label="Sort" value={sort} onChange={setSort} options={SORTS} />
-            {filtered && <Btn small onClick={() => { setQ(''); setVendor(''); setCategory(''); setSource('') }}>Clear</Btn>}
+            {filtered && <Btn small onClick={() => { setQ(''); setVendor(''); setCategory(''); setSource(''); setWhose('') }}>Clear</Btn>}
           </div>
 
           {list.length === 0 && (filtered
             ? <Empty icon="🔎" title="Nothing matches">Try a different search, or clear the filters.</Empty>
             : queue === 'verify' ? <Empty icon="✓" title="Nothing to verify">When a vendor sends a bill from the Claims tab in their app, it lands here to be checked.</Empty>
+            : queue === 'unlogged' ? <Empty icon="✓" title="Every verified claim is in its property’s log">A verified claim against a property that is missing from that property’s payment log shows here, to be added in one step.</Empty>
             : queue === 'pay' ? <Empty icon="₹" title="Nothing to pay">Approved claims that vendors paid for themselves wait here until you record the payment.</Empty>
             : all.length === 0 ? <Empty icon="🧾" title="No bills yet">Vendors raise expenses from the Claims tab in their Attend app. Give a vendor a budget from the Budgets view to get them started.</Empty>
             : <Empty icon="·" title="Nothing here">No bills in this list.</Empty>)}
@@ -682,7 +855,7 @@ export default function ExpensesTab() {
       )}
 
       {opened && !paying && (
-        <BillSheet key={opened.id + opened.status} e={opened} budget={budgetById[opened.budget_id]} phone={phone}
+        <BillSheet key={opened.id + opened.status + (opened.edited_at || '')} e={opened} budget={budgetById[opened.budget_id]} properties={data.properties || []} today={today} phone={phone}
           onClose={() => setParam({ exp: null })} onChanged={changed} onPay={setPaying} />
       )}
       {paying && <PaySheet items={paying} today={today} phone={phone} onClose={() => setPaying(null)} onChanged={changed} />}
