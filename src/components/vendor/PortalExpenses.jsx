@@ -3,7 +3,7 @@ import { supabase } from '../../lib/supabase'
 import CaptureUpload from './CaptureUpload'
 import SitePicker from '../attend/SitePicker'
 import { newSubmissionId } from '../../utils/vendorOnboard'
-import { CATEGORY, METHOD, M, statusOf, num, rupee, todayIST, addDays, dayLabel, budgetUse, budgetTone, expenseFolder } from '../../utils/expenses'
+import { CATEGORY, SUB, orderedSubs, whatOf, METHOD, M, statusOf, num, rupee, todayIST, addDays, dayLabel, budgetUse, budgetTone, expenseFolder } from '../../utils/expenses'
 
 // The vendor's money, in the portal: the budget they are carrying, and what
 // they are owed for things they paid for themselves.
@@ -90,6 +90,7 @@ function BillForm({ token, data, startSource, onDone, onClose }) {
   const budget = data.budget
   const [source, setSource] = useState(budget ? startSource : 'own')
   const [category, setCategory] = useState(budget && startSource === 'budget' ? 'travel' : 'materials')
+  const [sub, setSub] = useState('')
   const [amount, setAmount] = useState('')
   const [spentOn, setSpentOn] = useState(today)
   const [pid, setPid] = useState('')
@@ -103,9 +104,12 @@ function BillForm({ token, data, startSource, onDone, onClose }) {
 
   const amt = Number(amount)
   const after = budget && source === 'budget' && amt > 0 ? num(budget.balance) - amt : null
-  const needsNote = category === 'other' && !note.trim()
-  const blocked = !(amt > 0) || docs.length === 0 || needsNote || (!pid && !noPid)
-  const why = docs.length === 0 ? 'Add a photo of the bill.' : !(amt > 0) ? 'Enter the amount on the bill.' : (!pid && !noPid) ? 'Choose the property, or say it was not for one.' : needsNote ? 'Say what it was for.' : ''
+  const isJob = category === 'materials'
+  const subs = orderedSubs(data.trade, data.usual)
+  const needsSub = isJob && !sub
+  const needsNote = (category === 'other' || (isJob && sub === 'other')) && !note.trim()
+  const blocked = !(amt > 0) || docs.length === 0 || needsSub || needsNote || (!pid && !noPid)
+  const why = docs.length === 0 ? 'Add a photo of the bill.' : !(amt > 0) ? 'Enter the amount on the bill.' : needsSub ? 'Choose what you bought or paid for.' : (!pid && !noPid) ? 'Choose the property, or say it was not for one.' : needsNote ? 'Say what it was for.' : ''
 
   const setDoc = (i, path) => setDocs(d => {
     const next = [...d]
@@ -118,6 +122,7 @@ function BillForm({ token, data, startSource, onDone, onClose }) {
     const { data: out, error } = await supabase.rpc('attend_expense_submit', {
       p_token: token, p_source: source, p_category: category, p_amount: amt, p_spent_on: spentOn,
       p_pid: noPid ? null : pid, p_merchant: merchant.trim() || null, p_note: note.trim() || null, p_docs: docs,
+      p_sub: isJob ? sub : null,
     })
     setBusy(false)
     if (error) { setErr(error.message); return }
@@ -180,6 +185,21 @@ function BillForm({ token, data, startSource, onDone, onClose }) {
           <div style={{ fontSize: 11.5, color: C.muted, marginTop: 6 }}>{CATEGORY[category].hint}</div>
         </div>
 
+        {isJob && (
+          <div>
+            <Label>What did you buy or pay for?</Label>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+              {subs.map(k => (
+                <button key={k} type="button" aria-pressed={sub === k} onClick={() => setSub(k)}
+                  style={{ ...pill(sub === k), fontFamily: 'inherit', fontSize: 13, minHeight: 48, textAlign: 'left', padding: '0 12px', display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span aria-hidden="true">{SUB[k].icon}</span><span>{SUB[k].label}</span>
+                </button>
+              ))}
+            </div>
+            <div style={{ fontSize: 11.5, color: C.muted, marginTop: 6 }}>{sub ? SUB[sub].hint : 'The ones you use most are listed first.'}</div>
+          </div>
+        )}
+
         <div>
           <Label>When did you pay?</Label>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1.3fr', gap: 6 }}>
@@ -210,7 +230,7 @@ function BillForm({ token, data, startSource, onDone, onClose }) {
         </div>
 
         <div>
-          <Label>{category === 'other' ? 'What was it?' : 'Anything the office should know (optional)'}</Label>
+          <Label>{category === 'other' || (isJob && sub === 'other') ? 'What was it?' : 'Anything the office should know (optional)'}</Label>
           <textarea value={note} onChange={e => setNote(e.target.value)} rows={2} maxLength={400}
             placeholder={category === 'travel' ? 'e.g. office to PID 247 and back' : 'e.g. what you bought and why'}
             style={{ ...field, minHeight: 0, padding: '10px 12px', fontSize: 14, resize: 'none' }} />
@@ -233,7 +253,7 @@ function BillRow({ e, token, onChanged }) {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const st = statusOf(e)
-  const cat = CATEGORY[e.category] || CATEGORY.other
+  const cat = whatOf(e)
   const changed = e.approved_amount != null && num(e.approved_amount) !== num(e.amount)
 
   async function cancel() {

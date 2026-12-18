@@ -6,7 +6,7 @@ import { initials, avatarColor, signedDocUrls, signedDocUrl } from '../../utils/
 import { isPdfPath, typeForPath } from '../../utils/assetFiles'
 import DocViewer from '../../components/vendor/DocViewer'
 import SearchField from '../../components/vendor/SearchField'
-import { CATEGORY, METHOD, M, statusOf, num, rupee, todayIST, dayLabel, whenLabel, budgetUse, budgetTone } from '../../utils/expenses'
+import { CATEGORY, SUB, whatOf, METHOD, M, statusOf, num, rupee, todayIST, dayLabel, whenLabel, budgetUse, budgetTone } from '../../utils/expenses'
 
 // Vendor management → Expenses.
 //
@@ -258,7 +258,7 @@ function PaymentLog({ e, onChanged }) {
 
 // Correct what the vendor typed.
 function EditBill({ e, properties, today, onDone, onCancel }) {
-  const [f, setF] = useState({ amount: String(num(e.amount)), category: e.category, spent_on: e.spent_on, pid: e.pid || '', merchant: e.merchant || '', note: e.note || '' })
+  const [f, setF] = useState({ amount: String(num(e.amount)), category: e.category, sub: e.sub || '', spent_on: e.spent_on, pid: e.pid || '', merchant: e.merchant || '', note: e.note || '' })
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const set = (k, v) => setF(x => ({ ...x, [k]: v }))
@@ -267,7 +267,7 @@ function EditBill({ e, properties, today, onDone, onCancel }) {
 
   async function save() {
     setBusy(true); setErr('')
-    const { error } = await supabase.rpc('vendor_expense_edit', { p_id: e.id, p_amount: Number(f.amount), p_category: f.category, p_spent_on: f.spent_on, p_pid: f.pid.trim() || null, p_merchant: f.merchant.trim() || null, p_note: f.note.trim() || null })
+    const { error } = await supabase.rpc('vendor_expense_edit', { p_id: e.id, p_amount: Number(f.amount), p_category: f.category, p_spent_on: f.spent_on, p_pid: f.pid.trim() || null, p_merchant: f.merchant.trim() || null, p_note: f.note.trim() || null, p_sub: f.category === 'materials' ? (f.sub || null) : null })
     setBusy(false)
     if (error) { setErr(error.message); return }
     onDone()
@@ -279,6 +279,9 @@ function EditBill({ e, properties, today, onDone, onCancel }) {
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
         <Field label="Amount"><input value={f.amount} inputMode="decimal" onChange={ev => set('amount', ev.target.value.replace(/[^0-9.]/g, ''))} style={{ ...inputStyle, fontWeight: 600 }} /></Field>
         <Field label="What it was for"><Select label="Category" value={f.category} onChange={v => set('category', v)} options={Object.entries(CATEGORY).map(([k, v]) => [k, v.label])} /></Field>
+        {f.category === 'materials' && (
+          <Field label="Bought or paid for"><Select label="Job cost" value={f.sub} onChange={v => set('sub', v)} options={[['', 'Not said'], ...Object.entries(SUB).map(([k, v]) => [k, v.label])]} /></Field>
+        )}
         <Field label="Spent on"><input type="date" value={f.spent_on} max={today} onChange={ev => set('spent_on', ev.target.value)} style={inputStyle} /></Field>
         <Field label="Property (PID)" hint={badPid ? undefined : prop ? prop.name : 'Leave empty if it was not for one property'}>
           <input value={f.pid} list="exp-pids" onChange={ev => set('pid', ev.target.value)} placeholder="PID or name" style={{ ...inputStyle, borderColor: badPid ? M.red : C.border }} />
@@ -306,7 +309,7 @@ function BillSheet({ e, budget, properties, today, phone, onClose, onChanged, on
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const st = statusOf(e)
-  const cat = CATEGORY[e.category] || CATEGORY.other
+  const cat = whatOf(e)
   const amt = Number(amount)
   const changed = amt > 0 && amt !== num(e.amount)
   const att = attendanceRead(e)
@@ -314,7 +317,7 @@ function BillSheet({ e, budget, properties, today, phone, onClose, onChanged, on
   const orig = e.original
   const diffs = orig ? [
     num(orig.amount) !== num(e.amount) && `amount ${rupee(orig.amount)} → ${rupee(e.amount)}`,
-    orig.category !== e.category && `${(CATEGORY[orig.category] || CATEGORY.other).label} → ${(CATEGORY[e.category] || CATEGORY.other).label}`,
+    (orig.category !== e.category || (orig.sub || '') !== (e.sub || '')) && `${whatOf(orig).label} → ${whatOf(e).label}`,
     orig.spent_on !== e.spent_on && `date ${dayLabel(orig.spent_on)} → ${dayLabel(e.spent_on)}`,
     (orig.pid || '') !== (e.pid || '') && `property ${orig.pid ? 'PID ' + orig.pid : 'none'} → ${e.pid ? 'PID ' + e.pid : 'none'}`,
     (orig.merchant || '') !== (e.merchant || '') && `paid to “${orig.merchant || '—'}” → “${e.merchant || '—'}”`,
@@ -457,7 +460,7 @@ function PaySheet({ items, today, phone, onClose, onChanged }) {
           <label key={i.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 11px', borderTop: n ? `1px solid ${C.border}` : 'none', cursor: 'pointer', minHeight: 44 }}>
             <input type="checkbox" checked={picked.has(i.id)} onChange={() => setPicked(s => { const x = new Set(s); x.has(i.id) ? x.delete(i.id) : x.add(i.id); return x })} style={{ width: 17, height: 17, accentColor: '#c8963e' }} />
             <span style={{ flex: 1, minWidth: 0, fontSize: 13 }}>
-              {(CATEGORY[i.category] || CATEGORY.other).label}{i.merchant ? ` · ${i.merchant}` : ''}
+              {whatOf(i).label}{i.merchant ? ` · ${i.merchant}` : ''}
               <span style={{ display: 'block', fontSize: 11.5, color: C.muted }}>{i.ref} · {dayLabel(i.spent_on)}{i.pid ? ` · PID ${i.pid}` : ''}</span>
             </span>
             <span style={{ fontSize: 13.5, fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>{rupee(i.counted)}</span>
@@ -558,7 +561,7 @@ function BudgetCard({ b, bills, onAct, onOpenBill }) {
   // one timeline: money in (top-ups) and money out (bills), newest first
   const history = useMemo(() => [
     ...(b.topups || []).map(t => ({ k: 't' + t.id, at: t.paid_on, kind: 'in', amount: t.amount, text: `${t.note === 'Budget opened' ? 'Budget opened' : 'Topped up'} · ${METHOD[t.method] || t.method}${t.reference ? ` · ${t.reference}` : ''}${t.by ? ` · ${t.by}` : ''}` })),
-    ...bills.map(e => ({ k: 'e' + e.id, at: e.spent_on, kind: 'out', amount: e.counted, e, text: `${(CATEGORY[e.category] || CATEGORY.other).label}${e.merchant ? ` · ${e.merchant}` : ''}` })),
+    ...bills.map(e => ({ k: 'e' + e.id, at: e.spent_on, kind: 'out', amount: e.counted, e, text: `${whatOf(e).label}${e.merchant ? ` · ${e.merchant}` : ''}` })),
   ].sort((x, y) => String(y.at).localeCompare(String(x.at))), [b.topups, bills])
 
   return (
@@ -689,7 +692,7 @@ export default function ExpensesTab() {
       && (!category || e.category === category)
       && (!source || e.source === source)
       && (!whose || e.mine)
-      && (!term || [e.name, e.ref, e.merchant, e.pid, e.property, e.note, e.trade].some(x => String(x || '').toLowerCase().includes(term))))
+      && (!term || [e.name, e.ref, e.merchant, e.pid, e.property, e.note, e.trade, whatOf(e).label].some(x => String(x || '').toLowerCase().includes(term))))
     const by = sort === 'old' ? (a, b) => String(a.created_at).localeCompare(String(b.created_at))
       : sort === 'high' ? (a, b) => num(b.counted) - num(a.counted)
       : sort === 'low' ? (a, b) => num(a.counted) - num(b.counted)
@@ -722,7 +725,7 @@ export default function ExpensesTab() {
 
   const row = (e, n, withVendor = true) => {
     const st = statusOf(e)
-    const cat = CATEGORY[e.category] || CATEGORY.other
+    const cat = whatOf(e)
     const att = attendanceRead(e)
     return (
       <button key={e.id} type="button" onClick={() => setParam({ exp: e.id })}
