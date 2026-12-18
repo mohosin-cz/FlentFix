@@ -302,7 +302,7 @@ function EditBill({ e, properties, today, onDone, onCancel }) {
 }
 
 // ── one bill, opened ───────────────────────────────────────────────────────
-function BillSheet({ e, budget, properties, today, phone, onClose, onChanged, onPay }) {
+function BillSheet({ e, budget, properties, today, phone, onClose, onChanged, onPay, onLog }) {
   const [mode, setMode] = useState('')          // '' · 'reject' · 'edit'
   const [amount, setAmount] = useState(String(num(e.amount)))
   const [note, setNote] = useState('')
@@ -324,14 +324,16 @@ function BillSheet({ e, budget, properties, today, phone, onClose, onChanged, on
     (orig.note || '') !== (e.note || '') && 'note changed',
   ].filter(Boolean) : []
 
-  async function run(fn) {
+  async function run(fn, then) {
     setBusy(true); setErr('')
     const { error } = await fn()
     setBusy(false)
     if (error) { setErr(error.message); return }
-    onChanged()
+    if (then) then(); else onChanged()
   }
-  const approve = () => run(() => supabase.rpc('vendor_expense_review', { p_id: e.id, p_ok: true, p_amount: amt, p_note: note.trim() || null }))
+  // a budget bill is never paid out, so verifying it is the last step: ask about the property's log now
+  const approve = () => run(() => supabase.rpc('vendor_expense_review', { p_id: e.id, p_ok: true, p_amount: amt, p_note: note.trim() || null }),
+    e.source === 'budget' && e.pid && !e.payment ? () => onLog([e]) : null)
   const reject = () => run(() => supabase.rpc('vendor_expense_review', { p_id: e.id, p_ok: false, p_note: note.trim() || null }))
   const reopen = () => run(() => supabase.rpc('vendor_expense_reopen', { p_id: e.id }))
 
@@ -431,7 +433,7 @@ function BillSheet({ e, budget, properties, today, phone, onClose, onChanged, on
 }
 
 // ── record a payment for one vendor's approved claims ─────────────────────
-function PaySheet({ items, today, phone, onClose, onChanged }) {
+function PaySheet({ items, today, phone, onClose, onPaid }) {
   const [picked, setPicked] = useState(() => new Set(items.map(i => i.id)))
   const [pay, setPay] = useState({ on: today, method: 'upi', ref: '' })
   const [busy, setBusy] = useState(false)
@@ -445,7 +447,7 @@ function PaySheet({ items, today, phone, onClose, onChanged }) {
     const { error } = await supabase.rpc('vendor_expense_pay', { p_ids: chosen.map(i => i.id), p_paid_on: pay.on, p_method: pay.method, p_reference: pay.ref.trim() || null })
     setBusy(false)
     if (error) { setErr(error.message); return }
-    onChanged()
+    onPaid(chosen)
   }
 
   return (
@@ -471,6 +473,61 @@ function PaySheet({ items, today, phone, onClose, onChanged }) {
       {err && <Warn>{err}</Warn>}
       <Btn tone="primary" onClick={save} disabled={busy || chosen.length === 0 || !pay.on}>{busy ? 'Saving…' : `Mark ${rupee(total)} as paid`}</Btn>
       <div style={{ fontSize: 11.5, color: C.muted }}>This records a payment you have already made — Pulse does not move money. The vendor is notified.</div>
+    </Sheet>
+  )
+}
+
+// ── after a payout: is it in the property's payment log? ───────────────────
+// Shown right after claims are paid (or a budget bill is verified). Every claim
+// against a property is checked against that property's payments; anything
+// missing can be added, bill files and all, without leaving this sheet.
+function LogSheet({ items, phone, onClose, onChanged }) {
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const missing = items.filter(i => !i.payment)
+  const plain = missing.filter(i => !i.payment_match && (i.status === 'approved' || i.status === 'paid'))
+  const total = plain.reduce((t, i) => t + num(i.counted), 0)
+
+  async function addAll() {
+    setBusy(true); setErr('')
+    try {
+      for (const i of plain) {
+        const bills = await copyBillsToProperty(i.docs, i.pid)
+        const { error } = await supabase.rpc('vendor_expense_log_payment', { p_id: i.id, p_bills: bills })
+        if (error) throw error
+      }
+    } catch (x) { setErr(x.message || 'Could not add them all') }
+    setBusy(false)
+    onChanged(true)
+  }
+
+  return (
+    <Sheet title={missing.length ? 'Add to the property’s payments?' : 'All in the property payments'} onClose={onClose} phone={phone} wide>
+      <div style={{ fontSize: 13, color: C.dim, lineHeight: 1.5 }}>
+        {missing.length
+          ? <>{missing.length === 1 ? 'This spend is' : `${missing.length} of these are`} not in the property’s payment log yet, so {missing.length === 1 ? 'it does' : 'they do'} not count towards what the property has cost. Adding copies the amount, date, payee, what it was for and the bill files.</>
+          : 'Every one of these is now counted against its property.'}
+      </div>
+      {items.map(i => (
+        <div key={i.id} style={{ border: `1px solid ${C.border}`, borderRadius: 10, padding: 11, display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
+            <span style={{ flex: 1, minWidth: 0, fontSize: 13.5, fontWeight: 600 }}>
+              {whatOf(i).label}{i.merchant ? ` · ${i.merchant}` : ''}
+              <span style={{ display: 'block', fontSize: 11.5, fontWeight: 400, color: C.muted }}>
+                {i.ref} · {i.name} · {dayLabel(i.spent_on)} · {i.property || `PID ${i.pid}`} · {(i.docs || []).length} bill file{(i.docs || []).length === 1 ? '' : 's'}
+              </span>
+            </span>
+            <span style={{ fontSize: 14, fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>{rupee(i.counted)}</span>
+          </div>
+          <PaymentLog e={i} onChanged={onChanged} />
+        </div>
+      ))}
+      {err && <Warn>{err}</Warn>}
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        {plain.length > 1 && <Btn tone="primary" onClick={addAll} disabled={busy}>{busy ? 'Adding…' : `Add all ${plain.length} · ${rupee(total)}`}</Btn>}
+        <Btn tone={missing.length ? undefined : 'primary'} onClick={onClose} disabled={busy}>{missing.length ? 'Not now' : 'Done'}</Btn>
+      </div>
+      {missing.length > 0 && <div style={{ fontSize: 11.5, color: C.muted }}>Anything left stays under “Not in property log” until it is added.</div>}
     </Sheet>
   )
 }
@@ -643,6 +700,7 @@ export default function ExpensesTab() {
   const [whose, setWhose] = useState('')
   const [sort, setSort] = useState('new')
   const [paying, setPaying] = useState(null)
+  const [logging, setLogging] = useState(null)       // ids of claims to check against the property log
   const [budgetAct, setBudgetAct] = useState(null)   // { kind, budget }
   const [showClosed, setShowClosed] = useState(false)
 
@@ -718,6 +776,12 @@ export default function ExpensesTab() {
   const opened = openId ? all.find(e => e.id === openId) : null
 
   // keepOpen: a correction or a payment-log step leaves the bill on screen
+  // once money has moved (or a budget bill is verified), check the property's payment log
+  const askLog = (items) => {
+    const ids = items.filter(i => i.pid && !i.payment).map(i => i.id)
+    setPaying(null); setParam({ exp: null }); setLogging(ids.length ? ids : null); reload()
+  }
+  const logItems = logging ? logging.map(id => all.find(e => e.id === id)).filter(Boolean) : []
   const changed = (keepOpen) => { setPaying(null); setBudgetAct(null); if (keepOpen !== true) setParam({ exp: null }); reload() }
 
   if (err && !data) return <Warn>{err}</Warn>
@@ -857,11 +921,12 @@ export default function ExpensesTab() {
         </>
       )}
 
-      {opened && !paying && (
+      {opened && !paying && !logging && (
         <BillSheet key={opened.id + opened.status + (opened.edited_at || '')} e={opened} budget={budgetById[opened.budget_id]} properties={data.properties || []} today={today} phone={phone}
-          onClose={() => setParam({ exp: null })} onChanged={changed} onPay={setPaying} />
+          onClose={() => setParam({ exp: null })} onChanged={changed} onPay={setPaying} onLog={askLog} />
       )}
-      {paying && <PaySheet items={paying} today={today} phone={phone} onClose={() => setPaying(null)} onChanged={changed} />}
+      {paying && <PaySheet items={paying} today={today} phone={phone} onClose={() => setPaying(null)} onPaid={askLog} />}
+      {logging && logItems.length > 0 && <LogSheet items={logItems} phone={phone} onClose={() => setLogging(null)} onChanged={changed} />}
       {budgetAct && <BudgetSheet kind={budgetAct.kind} budget={budgetAct.budget} vendors={data.vendors || []} today={today} phone={phone} onClose={() => setBudgetAct(null)} onChanged={changed} />}
     </div>
   )
