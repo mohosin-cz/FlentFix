@@ -6,11 +6,46 @@ export const M = { red: '#b0645b', redSoft: 'rgba(176,100,91,0.16)', amber: '#a8
 
 export const CATEGORY = {
   travel:    { label: 'Travel',    icon: '🚕', hint: 'Cab, auto, bus, fuel, parking' },
-  materials: { label: 'Materials', icon: '🧱', hint: 'Bought for a job' },
+  materials: { label: 'Materials', icon: '🧱', hint: 'Parts, supplies or a small service paid for a job' },
   tools:     { label: 'Tools',     icon: '🛠', hint: 'Tools or their repair' },
   food:      { label: 'Food',      icon: '🍱', hint: 'Meals on a long day' },
   courier:   { label: 'Courier',   icon: '📦', hint: 'Delivery or porter' },
   other:     { label: 'Other',     icon: '•',  hint: 'Say what it was' },
+}
+
+// What a Materials claim was for. The order here is the fallback order; the
+// claim form re-orders it per vendor (see orderedSubs).
+export const SUB = {
+  plumbing:        { label: 'Plumbing',        icon: '🚿', hint: 'Taps, pipes, fittings, sealant' },
+  electrical:      { label: 'Electrical',      icon: '💡', hint: 'Bulbs, switches, wire, MCBs' },
+  carpentry:       { label: 'Carpentry',       icon: '🪚', hint: 'Hinges, handles, locks, screws, board' },
+  cleaning:        { label: 'Cleaning',        icon: '🧽', hint: 'Cleaning liquids, mops, garbage bags' },
+  key_duplication: { label: 'Key duplication', icon: '🔑', hint: 'Getting keys cut' },
+  trash_disposal:  { label: 'Trash disposal',  icon: '🗑', hint: 'Paying to have debris or waste taken away' },
+  inventory:       { label: 'Inventory',       icon: '📦', hint: 'Stock bought for the store, not one home' },
+  other:           { label: 'Something else',  icon: '•',  hint: 'Say what it was in the note' },
+}
+// A vendor's own trade is what they most likely bought for.
+const TRADE_SUB = { plumber: 'plumbing', electrician: 'electrical', carpenter: 'carpentry', cleaner: 'cleaning' }
+
+// The options in the order this vendor is most likely to want them: what they
+// have claimed before (most often first), then their own trade, then the rest.
+// "Something else" always stays last.
+export function orderedSubs(trade, usual = []) {
+  const mine = TRADE_SUB[String(trade || '').trim().toLowerCase()]
+  const first = [...usual.filter(k => SUB[k] && k !== 'other'), ...(mine ? [mine] : [])]
+  const seen = new Set()
+  const out = []
+  for (const k of [...first, ...Object.keys(SUB).filter(k => k !== 'other')]) { if (!seen.has(k)) { seen.add(k); out.push(k) } }
+  return [...out, 'other']
+}
+
+// What a claim is called everywhere: "Plumbing" rather than "Materials".
+export function whatOf(e) {
+  const s = e?.category === 'materials' ? SUB[e?.sub] : null
+  if (s) return { label: s.label === 'Something else' ? 'Other job cost' : s.label, icon: s.icon }
+  const c = CATEGORY[e?.category] || CATEGORY.other
+  return { label: c.label, icon: c.icon }
 }
 
 export const METHOD = { upi: 'UPI', bank: 'Bank transfer', cash: 'Cash', other: 'Other' }
