@@ -11,6 +11,7 @@ const NAV_ITEMS = [
   { label: 'Rate card',         path: '/inventory/public-rc' },
   { label: 'SOPs',              path: '/sops' },
   { label: 'Vendor management', path: '/vendors' },
+  { label: 'Tasks',             path: '/tasks' },
   { label: 'Meetings',          path: '/meetings' },
 ]
 

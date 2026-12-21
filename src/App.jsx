@@ -19,6 +19,7 @@ import NotificationSettings from './pages/NotificationSettings'
 import McpSettings from './pages/McpSettings'
 import OAuthConsent from './pages/OAuthConsent'
 import Meetings from './pages/Meetings'
+import Tasks from './pages/Tasks'
 import MeetingRoom from './pages/MeetingRoom'
 import PushBridge from './components/alerts/PushBridge'
 import { Navigate as Nav, useSearchParams } from 'react-router-dom'
@@ -119,6 +120,7 @@ export default function App() {
           />
           <Route path="/alerts" element={<ProtectedRoute><AlertWindow /></ProtectedRoute>} />
           <Route path="/digest" element={<ProtectedRoute><Digest /></ProtectedRoute>} />
+          <Route path="/tasks" element={<ProtectedRoute><Tasks /></ProtectedRoute>} />
           <Route path="/meetings" element={<ProtectedRoute><Meetings /></ProtectedRoute>} />
           <Route path="/meetings/:id" element={<ProtectedRoute><MeetingRoom /></ProtectedRoute>} />
           <Route path="/settings/notifications" element={<ProtectedRoute><NotificationSettings /></ProtectedRoute>} />
