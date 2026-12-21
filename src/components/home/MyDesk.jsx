@@ -4,6 +4,7 @@ import { supabase } from '../../lib/supabase'
 import { DraftMessageButton } from '../comms/DraftMessage'
 import { readDraftProgress } from '../../utils/draftProgress'
 import NewProperties from './NewProperties'
+import ActionDesk from './ActionDesk'
 
 // My desk — the top of Home, tailored to the person signed in (or, for an
 // admin, whoever they choose to view as). Everything comes from two reads:
@@ -19,7 +20,6 @@ const C = {
   accent: 'var(--accent, #c8963e)', green: 'var(--green, #6f9a7e)', red: 'var(--red, #b0645b)',
 }
 const SOFT = { red: 'rgba(176,100,91,0.12)', amber: 'rgba(200,150,62,0.12)', green: 'rgba(111,154,126,0.12)' }
-const URG = { overdue: 0, today: 1, soon: 2, waiting: 3, done: 4 }
 
 const CSS = `
 .dk{display:grid;gap:14px;padding:16px 20px 4px}
@@ -122,9 +122,6 @@ export default function MyDesk({ home, desk, viewing, onPickView, onChanged }) {
     { k: 'Handovers', v: handovers.length, tone: C.text, h: handovers.map(w => `${w.pid} ${dayLbl(w.date)}`).join(' · ') || 'next 7 days', go: () => document.getElementById('dk-week')?.scrollIntoView({ behavior: 'smooth' }) },
     { k: 'To verify', v: verifyItems, tone: verifyItems ? C.green : C.text, h: d.verify.length ? `across ${new Set(d.verify.map(v => v.pid)).size} propert${new Set(d.verify.map(v => v.pid)).size === 1 ? 'y' : 'ies'}` : 'all clear', go: () => document.getElementById('dk-verify')?.scrollIntoView({ behavior: 'smooth' }) },
   ]
-  const moves = rows.filter(r => r.blocked_on === 'setup_ops' && r.urgency !== 'done')
-    .sort((a, b) => ((URG[a.urgency] ?? 9) - (URG[b.urgency] ?? 9)) || ((a.days_to_setup ?? 9999) - (b.days_to_setup ?? 9999)) || ((b.age_days ?? 0) - (a.age_days ?? 0)))
-    .slice(0, 6)
 
   return (
     <div className="dk">
@@ -158,42 +155,23 @@ export default function MyDesk({ home, desk, viewing, onPickView, onChanged }) {
 
       <div className="dk-grid">
         <div className="dk-col">
+          {/* one list from every source: yours to do, yours to chase, and PIDs nobody has inspected */}
+          <ActionDesk rows={rows} d={d} viewing={viewing} thresholds={home.thresholds} />
           <ExploratoryVisits list={d.exploratory || []} navigate={navigate} onChanged={onChanged} viewing={viewing} />
           <WeekAhead week={d.week} navigate={navigate} />
           <Today today={d.today} navigate={navigate} />
 
-          <Panel title="Your next moves" meta={moves.length ? `${moves.length} on your properties · most urgent first` : null}>
-            {moves.length === 0 ? <Empty>Nothing is waiting on you right now.</Empty> : (
-              <div className="dk-rows">
-                {moves.map(r => (
-                  <div key={r.pid + r.stage_code} className="dk-row">
-                    <div style={{ flex: '1 1 240px', minWidth: 0 }}>
-                      <T1>{r.is_prospect ? <span style={{ fontFamily: MONO, fontSize: 11, color: '#b0645b', marginRight: 6 }}>Explore</span> : <Pid pid={r.pid} />}{r.is_prospect ? r.stage_label.replace(/^Explore · /, '') : (r.next_action_label || r.stage_label)}</T1>
-                      <T2>{r.is_prospect ? r.property_name : `${clean(r.property_name, r.pid) || r.pid} · ${r.stage_label}`}</T2>
-                    </div>
-                    <Chip tone={r.urgency === 'overdue' ? 'red' : r.urgency === 'today' ? 'amber' : 'grey'}>
-                      {r.urgency === 'overdue' && r.open_threads?.[0]?.overdue_by ? `overdue ${r.open_threads[0].overdue_by}d`
-                        : r.days_to_setup != null && r.days_to_setup >= 0 ? (r.days_to_setup === 0 ? 'setup today' : `setup in ${r.days_to_setup}d`)
-                        : r.age_days != null ? `${r.age_days}d` : r.urgency}
-                    </Chip>
-                    {!r.is_prospect && <DraftMessageButton pid={r.pid} code={r.stage_code} compact />}
-                    {r.next_action_route && <Btn kind="primary" onClick={() => navigate(r.next_action_route)}>{(r.next_action_label || 'Open').split(' ').slice(0, 3).join(' ')} ›</Btn>}
-                  </div>
-                ))}
-              </div>
-            )}
-          </Panel>
           {/* WiFi / RO renewals live on the Utilities page only — not on anyone's desk (told 2026-10-20) */}
         </div>
 
         <div className="dk-col">
-          {/* the same card as the admin Team view — every Pulse user sees new properties from the Holy Grail */}
-          <NewProperties />
           <SinceFeed feed={d.feed} since={d.since} navigate={navigate} />
           <WaitingOnSupply rows={(home.rows || []).filter(r => r.is_prospect && r.stage_code === 'explore_decision' && (d.is_admin && !viewing ? true : (r.owner_email || '').toLowerCase() === d.me))} navigate={navigate} />
           <Verify groups={d.verify} navigate={navigate} onChanged={onChanged} readOnly={!!viewing} />
           <Estimates list={d.estimates} navigate={navigate} />
           <Pins pins={d.pins} rows={rows} navigate={navigate} onChanged={onChanged} readOnly={!!viewing} />
+          {/* the full Holy Grail list is reference; what to act on from it is in "What needs you" */}
+          <NewProperties />
         </div>
       </div>
     </div>
