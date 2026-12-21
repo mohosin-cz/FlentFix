@@ -1015,7 +1015,6 @@ export default function LandlordEstimate() {
                 const lastDisp = sortedDisps[sortedDisps.length - 1]
                 const hasThread = sortedDisps.length > 0
                 const hasActiveQuery = hasThread && lastDisp?.author_type === 'landlord'
-                const flentReplied = hasThread && lastDisp?.author_type === 'flent'
                 const status    = item.status || 'pending'
                 const isOpen    = !!disputeOpen[item.id]
                 const allUrls = item._photos || []
@@ -1187,8 +1186,10 @@ export default function LandlordEstimate() {
                               <span className="le-plate-state" style={{ color: 'var(--le-ink-soft)' }}>Dropped from this estimate · not included in your total</span>
                             ) : (
                               <>
-                                {/* Approve when Flent replied last or no thread yet */}
-                                {(flentReplied || !hasThread) && (
+                                {/* Approve is always there for an undecided line — a landlord who
+                                    asked something (or whose comment is still unanswered) can
+                                    still say yes without waiting for our reply. */}
+                                {(
                                   <button
                                     className="le-btn-approve"
                                     disabled={!!submitting[item.id]}
