@@ -10,10 +10,13 @@ import { CATEGORY, SUB, whatOf, METHOD, M, statusOf, num, rupee, todayIST, dayLa
 
 // Vendor management → Expenses.
 //
-// Two jobs, in the order they are done: check the bills vendors have sent
-// (To verify), then pay back the ones they paid for themselves (To pay, one
-// payment per vendor). Budgets sit beside that: money a vendor is carrying,
-// how much is left, and the top-up that starts the next round.
+// Four views, one row of tabs:
+//   To do     — what is waiting: bills to verify (oldest first), vendors to pay
+//               back (one payment each), and a rail with this month's money,
+//               the budgets, and bills missing from a property's payment log.
+//   All bills — every bill as a table: search, filter, sort, total, CSV.
+//   Budgets   — money a vendor is carrying, what is left, and the top-up.
+//   Spend     — where verified money went: by kind, vendor, property, month.
 //
 // Rules live in the database (vendor_expenses.sql). A budget bill is verified
 // but never paid — that money moved when the budget was funded.
@@ -23,28 +26,6 @@ const MONO = 'var(--font-mono, monospace)'
 const C = { text: 'var(--text, #e8e8f0)', dim: 'var(--text-dim, #9394a8)', muted: 'var(--text-muted, #6b6d82)', border: 'var(--border, #2e3040)', panel: 'var(--bg-panel, #1e2028)', input: 'var(--bg-input, #252731)', bg: 'var(--bg, #16171f)', accent: 'var(--accent, #c8963e)' }
 
 // ── small pieces ───────────────────────────────────────────────────────────
-function Panel({ title, meta, right, children, pad = false }) {
-  return (
-    <section style={{ background: C.panel, border: `1px solid ${C.border}`, borderRadius: 12, minWidth: 0 }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '11px 14px', borderBottom: `1px solid ${C.border}` }}>
-        <h2 style={{ margin: 0, fontSize: 13.5, fontWeight: 600, color: C.text }}>{title}</h2>
-        {meta && <span style={{ fontSize: 12, color: C.muted }}>{meta}</span>}
-        {right && <span style={{ marginLeft: 'auto', display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>{right}</span>}
-      </div>
-      <div style={{ padding: pad ? 14 : 0 }}>{children}</div>
-    </section>
-  )
-}
-function Stat({ label, value, sub, tone, onClick, on }) {
-  return (
-    <button type="button" onClick={onClick} disabled={!onClick}
-      style={{ flex: '1 1 150px', minWidth: 0, textAlign: 'left', background: C.panel, border: `1px solid ${on ? C.accent : C.border}`, borderRadius: 12, padding: '11px 13px', cursor: onClick ? 'pointer' : 'default', fontFamily: F, color: C.text }}>
-      <div style={{ fontSize: 12, color: C.muted }}>{label}</div>
-      <div style={{ fontSize: 24, fontWeight: 600, lineHeight: 1.1, marginTop: 3, color: tone || C.text, fontVariantNumeric: 'tabular-nums' }}>{value}</div>
-      {sub && <div style={{ fontSize: 12, color: C.dim, marginTop: 2 }}>{sub}</div>}
-    </button>
-  )
-}
 function Chip({ ink, soft, children, title }) {
   return <span title={title} style={{ display: 'inline-flex', alignItems: 'center', fontSize: 11.5, fontWeight: 600, color: ink, background: soft, borderRadius: 6, padding: '2px 8px', whiteSpace: 'nowrap' }}>{children}</span>
 }
@@ -108,7 +89,7 @@ function Sheet({ title, onClose, children, phone, wide }) {
 function Empty({ icon, title, children }) {
   return (
     <div style={{ padding: '34px 20px', textAlign: 'center' }}>
-      <div style={{ fontSize: 26, marginBottom: 8 }}>{icon}</div>
+      {icon && <div style={{ fontSize: 26, marginBottom: 8 }}>{icon}</div>}
       <div style={{ fontSize: 14, fontWeight: 600 }}>{title}</div>
       <div style={{ fontSize: 12.5, color: C.muted, marginTop: 5, lineHeight: 1.5, maxWidth: 380, marginInline: 'auto' }}>{children}</div>
     </div>
@@ -149,7 +130,7 @@ function Docs({ paths }) {
           return (
             <button key={p} type="button" onClick={() => u && setOpen(p)} title="Open"
               style={{ width: 104, height: 104, padding: 0, borderRadius: 10, border: `1px solid ${C.border}`, background: C.input, cursor: u ? 'zoom-in' : 'default', overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center', color: C.dim, fontSize: 12, fontFamily: F }}>
-              {isPdfPath(p) ? <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4 }}><span style={{ fontSize: 26 }}>📄</span>PDF {i + 1}</span>
+              {isPdfPath(p) ? <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4 }}><span style={{ fontSize: 13, fontWeight: 700 }}>PDF</span>File {i + 1}</span>
                 : u ? <img src={u} alt={`Bill file ${i + 1}`} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                 : urls ? 'Could not load' : '…'}
             </button>
@@ -302,7 +283,7 @@ function EditBill({ e, properties, today, onDone, onCancel }) {
 }
 
 // ── one bill, opened ───────────────────────────────────────────────────────
-function BillSheet({ e, budget, properties, today, phone, onClose, onChanged, onPay, onLog }) {
+function BillSheet({ e, budget, properties, today, phone, nav, onClose, onChanged, onPay, onLog }) {
   const [mode, setMode] = useState('')          // '' · 'reject' · 'edit'
   const [amount, setAmount] = useState(String(num(e.amount)))
   const [note, setNote] = useState('')
@@ -341,6 +322,13 @@ function BillSheet({ e, budget, properties, today, phone, onClose, onChanged, on
 
   return (
     <Sheet title={`${e.ref} · ${e.source === 'budget' ? 'budget bill' : 'expense claim'}`} onClose={onClose} phone={phone} wide>
+      {nav && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: C.muted }}>
+          <span style={{ flex: 1 }}>{nav.at} of {nav.of} to verify</span>
+          <Btn small onClick={nav.prev}>Previous</Btn>
+          <Btn small onClick={nav.next}>Next</Btn>
+        </div>
+      )}
       <div style={{ display: 'flex', alignItems: 'center', gap: 11 }}>
         <Avatar name={e.name} size={38} />
         <div style={{ flex: 1, minWidth: 0 }}>
@@ -360,7 +348,7 @@ function BillSheet({ e, budget, properties, today, phone, onClose, onChanged, on
       {att && <Warn tone={att.tone}>{att.text}</Warn>}
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 7, padding: '11px 12px', background: C.input, borderRadius: 10 }}>
-        {row('For', `${cat.icon} ${cat.label}`)}
+        {row('For', cat.label)}
         {row('Paid to', e.merchant)}
         {row('Spent on', dayLabel(e.spent_on, true))}
         {row('Property', e.pid ? `${e.property || ''} (PID ${e.pid})`.trim() : 'Not for one property')}
@@ -610,7 +598,9 @@ function BudgetSheet({ kind, budget, vendors, today, phone, onClose, onChanged }
   )
 }
 
-function BudgetCard({ b, bills, onAct, onOpenBill }) {
+// One budget, as a row that opens to its history. A row scales to twenty
+// budgets; a grid of cards did not, and one card alone looked lost on a desk.
+function BudgetRow({ b, bills, phone, onAct, onOpenBill }) {
   const [open, setOpen] = useState(false)
   const tone = budgetTone(b)
   const ink = !b.active ? M.grey : tone === 'out' ? M.red : tone === 'low' ? M.amber : M.green
@@ -620,98 +610,287 @@ function BudgetCard({ b, bills, onAct, onOpenBill }) {
     ...(b.topups || []).map(t => ({ k: 't' + t.id, at: t.paid_on, kind: 'in', amount: t.amount, text: `${t.note === 'Budget opened' ? 'Budget opened' : 'Topped up'} · ${METHOD[t.method] || t.method}${t.reference ? ` · ${t.reference}` : ''}${t.by ? ` · ${t.by}` : ''}` })),
     ...bills.map(e => ({ k: 'e' + e.id, at: e.spent_on, kind: 'out', amount: e.counted, e, text: `${whatOf(e).label}${e.merchant ? ` · ${e.merchant}` : ''}` })),
   ].sort((x, y) => String(y.at).localeCompare(String(x.at))), [b.topups, bills])
+  const state = !b.active ? 'Closed' : tone === 'out' ? 'Used up' : tone === 'low' ? 'Running low' : ''
 
   return (
-    <div style={{ background: C.panel, border: `1px solid ${C.border}`, borderRadius: 12, padding: 14, display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0, opacity: b.active ? 1 : 0.7 }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-        <Avatar name={b.name} size={34} />
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ fontSize: 14, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{b.name}</div>
-          <div style={{ fontSize: 12, color: C.muted }}>{b.purpose} · {b.trade} · round {b.cycle}</div>
+    <div style={{ borderTop: `1px solid ${C.border}`, opacity: b.active ? 1 : 0.7 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: phone ? '1fr' : 'minmax(180px,1.1fr) minmax(220px,1.5fr) auto', gap: phone ? 10 : 20, alignItems: 'center', padding: '14px 16px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+          <Avatar name={b.name} size={32} />
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: 14, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{b.name}</div>
+            <div style={{ fontSize: 12, color: C.muted }}>{b.purpose} · round {b.cycle}{b.last_topup ? ` · last paid ${dayLabel(b.last_topup.paid_on).replace(/^\w+ /, '')}` : ''}</div>
+          </div>
         </div>
-        {!b.active ? <Chip ink={M.grey} soft={M.greySoft}>Closed</Chip>
-          : tone === 'out' ? <Chip ink={M.red} soft={M.redSoft}>Used up</Chip>
-          : tone === 'low' ? <Chip ink={M.amber} soft={M.amberSoft}>Running low</Chip>
-          : <Chip ink={M.green} soft={M.greenSoft}>Running</Chip>}
-      </div>
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: 7 }}>
-        <span style={{ fontSize: 26, fontWeight: 700, color: ink, fontVariantNumeric: 'tabular-nums' }}>{rupee(b.balance)}</span>
-        <span style={{ fontSize: 12.5, color: C.muted }}>left of {rupee(b.limit)}</span>
-      </div>
-      <div style={{ height: 7, borderRadius: 4, background: C.input, overflow: 'hidden' }}>
-        <div style={{ width: `${(1 - budgetUse(b)) * 100}%`, height: '100%', background: ink, borderRadius: 4 }} />
-      </div>
-      <div style={{ display: 'flex', gap: '3px 14px', flexWrap: 'wrap', fontSize: 12, color: C.dim }}>
-        <span>{rupee(b.used)} used this round</span>
-        {num(b.pending) > 0 && <span style={{ color: M.amber }}>{rupee(b.pending)} to verify</span>}
-        <span>{rupee(b.funded)} given in all</span>
-        {b.last_topup && <span>last paid {dayLabel(b.last_topup.paid_on)}</span>}
-      </div>
-      {!b.active && b.close_note && <div style={{ fontSize: 12, color: C.muted }}>{b.close_note}</div>}
-      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-        {b.active && <Btn tone={tone === 'ok' ? undefined : 'primary'} small onClick={() => onAct('topup', b)} disabled={restore <= 0} title={restore <= 0 ? 'The budget is full' : ''}>Top up{restore > 0 ? ` ${rupee(restore)}` : ''}</Btn>}
-        {b.active && <Btn small onClick={() => onAct('edit', b)}>Change</Btn>}
-        {b.active && <Btn small onClick={() => onAct('close', b)}>Close</Btn>}
-        <Btn small onClick={() => setOpen(o => !o)}>{open ? 'Hide history' : `History · ${history.length}`}</Btn>
+        <div style={{ minWidth: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'baseline', gap: 7, flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 18, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{rupee(b.balance)}</span>
+            <span style={{ fontSize: 12.5, color: C.muted }}>left of {rupee(b.limit)}</span>
+            {state && <span style={{ marginLeft: 'auto' }}><Dot ink={ink}>{state}</Dot></span>}
+          </div>
+          <div title={`${rupee(b.used)} used of ${rupee(b.limit)}`} style={{ height: 6, borderRadius: 3, background: C.input, overflow: 'hidden', margin: '7px 0 6px' }}>
+            <div style={{ width: `${(1 - budgetUse(b)) * 100}%`, height: '100%', background: ink, borderRadius: 3 }} />
+          </div>
+          <div style={{ fontSize: 12, color: C.muted }}>
+            {rupee(b.used)} used this round{num(b.pending) > 0 ? <> · <span style={{ color: C.dim }}>{rupee(b.pending)} still to verify</span></> : ''}
+          </div>
+        </div>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: phone ? 'flex-start' : 'flex-end' }}>
+          {b.active && restore > 0 && <Btn tone={tone === 'ok' ? undefined : 'primary'} small onClick={() => onAct('topup', b)}>Top up {rupee(restore)}</Btn>}
+          <Btn small onClick={() => setOpen(o => !o)}>{open ? 'Hide' : `History · ${history.length}`}</Btn>
+        </div>
       </div>
       {open && (
-        <div style={{ border: `1px solid ${C.border}`, borderRadius: 10, overflow: 'hidden' }}>
-          {history.length === 0 && <div style={{ padding: 12, fontSize: 12.5, color: C.muted }}>Nothing yet.</div>}
-          {history.map((h, n) => {
-            const st = h.e ? statusOf(h.e) : null
-            const dead = h.e && (h.e.status === 'rejected')
-            return (
-              <button key={h.k} type="button" onClick={() => h.e && onOpenBill(h.e)} disabled={!h.e}
-                style={{ display: 'flex', alignItems: 'center', gap: 9, width: '100%', textAlign: 'left', padding: '8px 11px', minHeight: 42, background: 'none', border: 'none', borderTop: n ? `1px solid ${C.border}` : 'none', color: C.text, cursor: h.e ? 'pointer' : 'default', fontFamily: F }}>
-                <span style={{ width: 54, flexShrink: 0, fontSize: 11.5, color: C.muted }}>{dayLabel(h.at).replace(/^\w+ /, '')}</span>
-                <span style={{ flex: 1, minWidth: 0, fontSize: 12.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{h.text}</span>
-                {st && st.key !== 'approved' && <Chip ink={st.ink} soft={st.soft}>{st.label}</Chip>}
-                <span style={{ fontSize: 13, fontWeight: 600, fontVariantNumeric: 'tabular-nums', color: h.kind === 'in' ? M.green : C.text, textDecoration: dead ? 'line-through' : 'none' }}>{h.kind === 'in' ? '+' : '−'}{rupee(h.amount)}</span>
-              </button>
-            )
-          })}
+        <div style={{ padding: '0 16px 14px' }}>
+          <div style={{ border: `1px solid ${C.border}`, borderRadius: 10, overflow: 'hidden' }}>
+            {history.length === 0 && <div style={{ padding: 12, fontSize: 12.5, color: C.muted }}>Nothing yet.</div>}
+            {history.map((h, n) => {
+              const st = h.e ? statusOf(h.e) : null
+              const dead = h.e && h.e.status === 'rejected'
+              return (
+                <button key={h.k} type="button" className={h.e ? 'xp-row' : undefined} onClick={() => h.e && onOpenBill(h.e)} disabled={!h.e}
+                  style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', textAlign: 'left', padding: '8px 12px', minHeight: 40, background: 'none', border: 'none', borderTop: n ? `1px solid ${C.border}` : 'none', color: C.text, cursor: h.e ? 'pointer' : 'default', fontFamily: F }}>
+                  <span style={{ width: 52, flexShrink: 0, fontSize: 12, color: C.muted }}>{dayLabel(h.at).replace(/^\w+ /, '')}</span>
+                  <span style={{ flex: 1, minWidth: 0, fontSize: 12.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{h.text}</span>
+                  {st && st.key !== 'approved' && <Dot ink={st.ink}>{st.label}</Dot>}
+                  <span style={{ width: 76, textAlign: 'right', fontSize: 13, fontWeight: 600, fontVariantNumeric: 'tabular-nums', color: h.kind === 'in' ? M.green : C.text, textDecoration: dead ? 'line-through' : 'none' }}>{h.kind === 'in' ? '+' : '−'}{rupee(h.amount)}</span>
+                </button>
+              )
+            })}
+          </div>
+          {b.active && (
+            <div style={{ display: 'flex', gap: 14, marginTop: 9, fontSize: 12.5 }}>
+              <span style={{ color: C.muted }}>{rupee(b.funded)} given in all</span>
+              <LinkBtn onClick={() => onAct('edit', b)}>Change amount or purpose</LinkBtn>
+              <LinkBtn onClick={() => onAct('close', b)}>Close budget</LinkBtn>
+            </div>
+          )}
+          {!b.active && b.close_note && <div style={{ fontSize: 12, color: C.muted, marginTop: 8 }}>{b.close_note}</div>}
         </div>
       )}
     </div>
   )
 }
 
-// ── the tab ────────────────────────────────────────────────────────────────
-const QUEUES = [['verify', 'To verify'], ['pay', 'To pay'], ['unlogged', 'Not in property log'], ['done', 'Settled'], ['rejected', 'Rejected'], ['all', 'All']]
+// ── small pieces for the page itself ───────────────────────────────────────
+// Status as a dot and a word. Filled chips on every row made the list shout.
+function Dot({ ink, children }) {
+  return <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, color: C.dim, whiteSpace: 'nowrap' }}><span aria-hidden="true" style={{ width: 7, height: 7, borderRadius: '50%', background: ink, flexShrink: 0 }} />{children}</span>
+}
+function LinkBtn({ onClick, children }) {
+  return <button type="button" onClick={onClick} style={{ background: 'none', border: 'none', padding: 0, color: C.accent, cursor: 'pointer', fontSize: 'inherit', fontFamily: F }}>{children}</button>
+}
+function SectionHead({ title, count, amount, right }) {
+  return (
+    <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap', padding: '13px 16px' }}>
+      <h2 style={{ margin: 0, fontSize: 15, fontWeight: 600 }}>{title}</h2>
+      {count != null && <span style={{ fontSize: 13, color: C.muted }}>{count}{amount != null ? ` · ${rupee(amount)}` : ''}</span>}
+      {right && <span style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center' }}>{right}</span>}
+    </div>
+  )
+}
+const card = { background: C.panel, border: `1px solid ${C.border}`, borderRadius: 12, minWidth: 0, overflow: 'hidden' }
+const short = (day) => dayLabel(day).replace(/^\w+ /, '')
+
+// What on a bill needs a second look before it is approved. Nothing else earns
+// a mark on the row.
+function flagsOf(e) {
+  if (e.status !== 'submitted') return []
+  const out = []
+  if (e.dup) out.push({ ink: M.amber, text: `Same amount and day as ${e.dup}` })
+  if (!(e.docs || []).length) out.push({ ink: M.amber, text: 'No bill attached' })
+  const a = e.att
+  if (a && e.pid) {
+    if (a.on_leave) out.push({ ink: M.red, text: 'On leave that day' })
+    else if (a.state === 'other') out.push({ ink: M.red, text: 'Was not at this property' })
+    else if (a.state === 'none') out.push({ ink: M.amber, text: 'No attendance that day' })
+    else if (a.state === 'match') out.push({ ink: M.green, text: 'Was at the property' })
+  }
+  return out
+}
+const Flags = ({ e }) => {
+  const f = flagsOf(e)
+  if (!f.length) return null
+  return <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>{f.map(x => <Dot key={x.text} ink={x.ink}>{x.text}</Dot>)}</span>
+}
+
+// ── periods ────────────────────────────────────────────────────────────────
+const PERIODS = [['all', 'All time'], ['month', 'This month'], ['last', 'Last month'], ['3m', 'Last 3 months'], ['12m', 'Last 12 months']]
+function monthStart(today, back) {
+  const d = new Date(`${today.slice(0, 7)}-01T00:00:00Z`)
+  d.setUTCMonth(d.getUTCMonth() - back)
+  return d.toISOString().slice(0, 10)
+}
+function periodRange(p, today) {
+  if (p === 'month') return [monthStart(today, 0), today]
+  if (p === 'last') { const end = new Date(`${monthStart(today, 0)}T00:00:00Z`); end.setUTCDate(0); return [monthStart(today, 1), end.toISOString().slice(0, 10)] }
+  if (p === '3m') return [monthStart(today, 2), today]
+  if (p === '12m') return [monthStart(today, 11), today]
+  return ['0000-00-00', '9999-12-31']
+}
+const monthName = (ym) => new Date(`${ym}-01T00:00:00`).toLocaleDateString('en-GB', { month: 'short' })
+
+// ── which bills ────────────────────────────────────────────────────────────
+const STATUSES = [['', 'Any status'], ['verify', 'To verify'], ['pay', 'To pay'], ['done', 'Settled'], ['rejected', 'Rejected'], ['unlogged', 'Not in property log']]
 // verified spend on a property that the property's payment log does not show yet
 const unlogged = (e) => !!e.pid && !e.payment && (e.status === 'approved' || e.status === 'paid')
-const inQueue = (e, q) => q === 'all' ? true
-  : q === 'verify' ? e.status === 'submitted'
-  : q === 'pay' ? (e.status === 'approved' && e.source === 'own')
-  : q === 'unlogged' ? unlogged(e)
-  : q === 'done' ? (e.status === 'paid' || (e.status === 'approved' && e.source === 'budget'))
+const inStatus = (e, s) => !s ? true
+  : s === 'verify' ? e.status === 'submitted'
+  : s === 'pay' ? (e.status === 'approved' && e.source === 'own')
+  : s === 'unlogged' ? unlogged(e)
+  : s === 'done' ? (e.status === 'paid' || (e.status === 'approved' && e.source === 'budget'))
   : e.status === 'rejected'
-const SORTS = [['new', 'Newest first'], ['old', 'Oldest first'], ['high', 'Amount: high to low'], ['low', 'Amount: low to high']]
+const counted = (e) => e.status === 'approved' || e.status === 'paid'
+
+// ── spend: ranked bars ─────────────────────────────────────────────────────
+// One measure, one hue. The value is written beside every bar, so the bar only
+// has to show proportion.
+function BarList({ title, rows, total, onPick, empty }) {
+  const top = rows.slice(0, 7)
+  const rest = rows.slice(7)
+  const shown = rest.length ? [...top, { key: '__rest', label: `${rest.length} more`, value: rest.reduce((t, r) => t + r.value, 0), n: rest.reduce((t, r) => t + r.n, 0), rest: true }] : top
+  const max = Math.max(1, ...shown.map(r => r.value))
+  return (
+    <section style={{ ...card, padding: '14px 16px' }}>
+      <h3 style={{ margin: '0 0 10px', fontSize: 13.5, fontWeight: 600 }}>{title}</h3>
+      {shown.length === 0 && <div style={{ fontSize: 12.5, color: C.muted }}>{empty}</div>}
+      {shown.map(r => (
+        <button key={r.key} type="button" className={r.rest ? undefined : 'xp-row'} disabled={r.rest || !onPick} onClick={() => onPick(r)}
+          title={`${r.label}: ${rupee(r.value)} · ${r.n} bill${r.n === 1 ? '' : 's'} · ${Math.round(r.value / Math.max(total, 1) * 100)}% of the total`}
+          style={{ display: 'block', width: 'calc(100% + 16px)', margin: '0 -8px', padding: '6px 8px', background: 'none', border: 'none', borderRadius: 8, textAlign: 'left', color: C.text, cursor: r.rest || !onPick ? 'default' : 'pointer', fontFamily: F }}>
+          <span style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
+            <span style={{ flex: 1, minWidth: 0, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: r.rest ? C.muted : C.text }}>{r.label}</span>
+            <span style={{ fontSize: 12, color: C.muted }}>{r.n}</span>
+            <span style={{ width: 70, textAlign: 'right', fontSize: 13, fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>{rupee(r.value)}</span>
+          </span>
+          <span style={{ display: 'block', height: 5, marginTop: 5, borderRadius: 3, background: C.input }}>
+            <span style={{ display: 'block', height: '100%', width: `${Math.max(2, r.value / max * 100)}%`, borderRadius: 3, background: r.rest ? C.muted : 'var(--viz-1, #7f93b8)' }} />
+          </span>
+        </button>
+      ))}
+    </section>
+  )
+}
+
+function groupSum(list, keyOf, labelOf) {
+  const m = new Map()
+  for (const e of list) {
+    const k = keyOf(e)
+    const g = m.get(k) || { key: k, label: labelOf(e), value: 0, n: 0 }
+    g.value += num(e.counted); g.n++
+    m.set(k, g)
+  }
+  return [...m.values()].sort((a, b) => b.value - a.value)
+}
+
+function SpendView({ all, today, phone, period, setPeriod, onDrill }) {
+  const [from, to] = periodRange(period, today)
+  const list = useMemo(() => all.filter(e => counted(e) && e.spent_on >= from && e.spent_on <= to), [all, from, to])
+  const total = list.reduce((t, e) => t + num(e.counted), 0)
+  const own = list.filter(e => e.source === 'own')
+  const ownTotal = own.reduce((t, e) => t + num(e.counted), 0)
+  const owed = own.filter(e => e.status === 'approved').reduce((t, e) => t + num(e.counted), 0)
+  const budgetTotal = total - ownTotal
+  // the last six months, whatever period is chosen: the trend is its own question
+  const months = useMemo(() => {
+    const keys = [5, 4, 3, 2, 1, 0].map(b => monthStart(today, b).slice(0, 7))
+    const sums = Object.fromEntries(keys.map(k => [k, 0]))
+    for (const e of all) { const k = String(e.spent_on).slice(0, 7); if (counted(e) && k in sums) sums[k] += num(e.counted) }
+    return keys.map(k => ({ k, v: sums[k] }))
+  }, [all, today])
+  const peak = Math.max(1, ...months.map(m => m.v))
+  const label = PERIODS.find(p => p[0] === period)[1].toLowerCase()
+
+  const fig = (name, value, sub) => (
+    <div style={{ flex: '1 1 170px', minWidth: 0 }}>
+      <div style={{ fontSize: 12.5, color: C.muted }}>{name}</div>
+      <div style={{ fontSize: 22, fontWeight: 700, marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>{value}</div>
+      <div style={{ fontSize: 12, color: C.muted, marginTop: 2 }}>{sub}</div>
+    </div>
+  )
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        <div style={{ flex: 1, minWidth: 200, fontSize: 12.5, color: C.muted }}>Verified bills, by the day the money was spent. Bills still to verify and rejected bills are left out.</div>
+        <Select label="Period" value={period} onChange={setPeriod} options={PERIODS} />
+      </div>
+
+      <section style={{ ...card, padding: 16, display: 'grid', gridTemplateColumns: phone ? '1fr' : 'minmax(0,1.5fr) minmax(0,1fr)', gap: 20 }}>
+        <div style={{ display: 'flex', gap: 18, flexWrap: 'wrap', alignContent: 'flex-start' }}>
+          {fig(`Spent, ${label}`, rupee(total), `${list.length} bill${list.length === 1 ? '' : 's'}${list.length ? ` · ${rupee(total / list.length)} on average` : ''}`)}
+          {fig('From vendors’ own money', rupee(ownTotal), owed > 0 ? `${rupee(owed)} still to pay back` : ownTotal > 0 ? 'All paid back' : 'None')}
+          {fig('From budgets', rupee(budgetTotal), total > 0 ? `${Math.round(budgetTotal / total * 100)}% of the spend` : 'None')}
+        </div>
+        <div>
+          <div style={{ fontSize: 12.5, color: C.muted, marginBottom: 8 }}>Last 6 months</div>
+          <div style={{ display: 'flex', alignItems: 'flex-end', gap: 8, height: 96 }}>
+            {months.map(m => (
+              <div key={m.k} title={`${monthName(m.k)}: ${rupee(m.v)}`} style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'flex-end', height: '100%' }}>
+                <span style={{ fontSize: 11, color: C.dim, marginBottom: 3, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{m.v ? rupee(m.v) : ''}</span>
+                <span style={{ width: '100%', maxWidth: 30, height: `${m.v ? Math.max(4, m.v / peak * 62) : 1}px`, borderRadius: '4px 4px 0 0', background: m.v ? 'var(--viz-1, #7f93b8)' : C.border }} />
+              </div>
+            ))}
+          </div>
+          <div style={{ display: 'flex', gap: 8, borderTop: `1px solid ${C.border}`, paddingTop: 4 }}>
+            {months.map(m => <span key={m.k} style={{ flex: 1, textAlign: 'center', fontSize: 11.5, color: C.muted }}>{monthName(m.k)}</span>)}
+          </div>
+        </div>
+      </section>
+
+      {list.length === 0
+        ? <section style={card}><Empty title={`No verified bills ${label === 'all time' ? 'yet' : `in ${label}`}`}>Choose a longer period, or check To do for bills waiting to be verified.</Empty></section>
+        : (
+          <div style={{ display: 'grid', gridTemplateColumns: phone ? '1fr' : 'repeat(3, minmax(0, 1fr))', gap: 14, alignItems: 'start' }}>
+            <BarList title="What it went on" total={total} rows={groupSum(list, e => whatOf(e).label, e => whatOf(e).label)} onPick={r => onDrill({ what: r.key })} />
+            <BarList title="Who spent it" total={total} rows={groupSum(list, e => e.vendor_id, e => e.name)} onPick={r => onDrill({ vendor: r.key })} />
+            <BarList title="Which property" total={total} rows={groupSum(list, e => e.pid || '', e => e.pid ? `${/^\d+$/.test(e.pid) ? 'PID ' : ''}${e.pid}${e.property ? ` · ${e.property}` : ''}` : 'Not for one property')} onPick={r => r.key ? onDrill({ pid: r.key }) : null} />
+          </div>
+        )}
+      {list.length > 0 && <div style={{ fontSize: 12, color: C.muted }}>Click a row to see those bills.</div>}
+    </div>
+  )
+}
+
+// ── the tab ────────────────────────────────────────────────────────────────
+const VIEWS = ['todo', 'bills', 'budgets', 'spend']
+
+function toCsv(list) {
+  const cell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`
+  const head = ['Bill no.', 'Spent on', 'Vendor', 'For', 'Paid to', 'PID', 'Property', 'Paid from', 'Status', 'Amount', 'Paid on', 'In property log']
+  const rows = list.map(e => [e.ref, e.spent_on, e.name, whatOf(e).label, e.merchant, e.pid, e.property, e.source === 'budget' ? 'Budget' : 'Own money', statusOf(e).label, num(e.counted), e.paid_on, e.pid ? (e.payment ? 'Yes' : 'No') : ''])
+  return [head, ...rows].map(r => r.map(cell).join(',')).join('\n')
+}
 
 export default function ExpensesTab() {
-  const phone = useIsMobile(640)
+  const phone = useIsMobile(760)
   const [params, setParams] = useSearchParams()
   const [data, setData] = useState(null)
   const [err, setErr] = useState('')
   const [q, setQ] = useState('')
+  const [status, setStatus] = useState('')
+  const [period, setPeriod] = useState('all')
   const [vendor, setVendor] = useState('')
-  const [category, setCategory] = useState('')
+  const [what, setWhat] = useState('')
   const [source, setSource] = useState('')
-  const [whose, setWhose] = useState('')
-  const [sort, setSort] = useState('new')
+  const [mine, setMine] = useState(false)
+  const [pidF, setPidF] = useState('')               // one property, set by clicking it in Spend
+  const [more, setMore] = useState(false)
+  const [sort, setSort] = useState({ key: 'date', dir: -1 })
+  const [spendPeriod, setSpendPeriod] = useState('month')
   const [paying, setPaying] = useState(null)
   const [logging, setLogging] = useState(null)       // ids of claims to check against the property log
   const [budgetAct, setBudgetAct] = useState(null)   // { kind, budget }
   const [showClosed, setShowClosed] = useState(false)
 
-  const view = params.get('view') === 'budgets' ? 'budgets' : 'bills'
-  const queue = QUEUES.some(x => x[0] === params.get('q')) ? params.get('q') : 'verify'
+  const view = VIEWS.includes(params.get('view')) ? params.get('view') : 'todo'
   const openId = params.get('exp')
   const setParam = useCallback((patch) => {
     const next = new URLSearchParams(params)
     for (const [k, v] of Object.entries(patch)) { if (v == null || v === '') next.delete(k); else next.set(k, v) }
     setParams(next, { replace: true })
   }, [params, setParams])
+  const go = (v) => setParam({ view: v === 'todo' ? null : v })
 
   const fetchBoard = useCallback(() => supabase.rpc('vendor_expense_board'), [])
   const apply = useCallback(({ data: d, error }) => { if (error) setErr(error.message); else { setErr(''); setData(d) } }, [])
@@ -731,198 +910,319 @@ export default function ExpensesTab() {
   const today = data?.today || todayIST()
   const budgetById = useMemo(() => Object.fromEntries(budgets.map(b => [b.id, b])), [budgets])
 
-  const counts = useMemo(() => {
-    const c = { verify: { n: 0, amt: 0, mine: 0 }, pay: { n: 0, amt: 0, vendors: new Set() }, unlogged: { n: 0 } }
-    for (const e of all) {
-      if (e.status === 'submitted') { c.verify.n++; c.verify.amt += num(e.amount); if (e.mine) c.verify.mine++ }
-      if (unlogged(e)) c.unlogged.n++
-      if (e.status === 'approved' && e.source === 'own') { c.pay.n++; c.pay.amt += num(e.counted); c.pay.vendors.add(e.vendor_id) }
-    }
-    return c
+  // ── what is waiting ──
+  // Oldest first: the bill that has waited longest is the next one to do.
+  const toVerify = useMemo(() => all.filter(e => e.status === 'submitted').sort((a, b) => String(a.created_at).localeCompare(String(b.created_at))), [all])
+  const payGroups = useMemo(() => {
+    const m = new Map()
+    for (const e of all) if (e.status === 'approved' && e.source === 'own') { if (!m.has(e.vendor_id)) m.set(e.vendor_id, []); m.get(e.vendor_id).push(e) }
+    return [...m.values()].sort((a, b) => b.reduce((t, e) => t + num(e.counted), 0) - a.reduce((t, e) => t + num(e.counted), 0))
   }, [all])
-  const running = budgets.filter(b => b.active)
+  const notLogged = useMemo(() => all.filter(unlogged), [all])
+  const running = budgets.filter(b => b.active).sort((a, b) => num(a.balance) / (num(a.limit) || 1) - num(b.balance) / (num(b.limit) || 1))
   const needTop = running.filter(b => budgetTone(b) !== 'ok')
+  const verifyAmt = toVerify.reduce((t, e) => t + num(e.amount), 0)
+  const payAmt = payGroups.flat().reduce((t, e) => t + num(e.counted), 0)
+  const mineCount = toVerify.filter(e => e.mine).length
+  const todoCount = toVerify.length + payGroups.length + needTop.length
 
+  // ── all bills ──
+  const [from, to] = periodRange(period, today)
   const list = useMemo(() => {
     const term = q.trim().toLowerCase()
-    const out = all.filter(e => inQueue(e, queue)
+    const out = all.filter(e => inStatus(e, status)
+      && e.spent_on >= from && e.spent_on <= to
       && (!vendor || e.vendor_id === vendor)
-      && (!category || e.category === category)
+      && (!what || whatOf(e).label === what)
       && (!source || e.source === source)
-      && (!whose || e.mine)
+      && (!mine || e.mine)
+      && (!pidF || e.pid === pidF)
       && (!term || [e.name, e.ref, e.merchant, e.pid, e.property, e.note, e.trade, whatOf(e).label].some(x => String(x || '').toLowerCase().includes(term))))
-    const by = sort === 'old' ? (a, b) => String(a.created_at).localeCompare(String(b.created_at))
-      : sort === 'high' ? (a, b) => num(b.counted) - num(a.counted)
-      : sort === 'low' ? (a, b) => num(a.counted) - num(b.counted)
-      : (a, b) => String(b.created_at).localeCompare(String(a.created_at))
-    return out.sort(by)
-  }, [all, queue, q, vendor, category, source, whose, sort])
-  const listTotal = list.reduce((t, e) => t + num(e.counted), 0)
-
-  // To pay is worked one vendor at a time: one transfer covers all their claims.
-  const payGroups = useMemo(() => {
-    if (queue !== 'pay') return []
-    const m = new Map()
-    for (const e of list) { if (!m.has(e.vendor_id)) m.set(e.vendor_id, []); m.get(e.vendor_id).push(e) }
-    return [...m.values()]
-  }, [list, queue])
-
+    const val = sort.key === 'amount' ? (e) => num(e.counted) : sort.key === 'vendor' ? (e) => String(e.name || '').toLowerCase() : (e) => `${e.spent_on} ${e.created_at}`
+    return out.sort((a, b) => { const x = val(a), y = val(b); return (x < y ? -1 : x > y ? 1 : 0) * sort.dir })
+  }, [all, status, from, to, q, vendor, what, source, mine, pidF, sort])
+  const listTotal = list.reduce((t, e) => t + (e.status === 'rejected' ? 0 : num(e.counted)), 0)
   const vendorOptions = useMemo(() => {
     const seen = new Map()
     for (const e of all) seen.set(e.vendor_id, e.name)
     return [['', 'All vendors'], ...[...seen.entries()].sort((a, b) => a[1].localeCompare(b[1]))]
   }, [all])
-  const filtered = q || vendor || category || source || whose
-  const opened = openId ? all.find(e => e.id === openId) : null
+  const whatOptions = useMemo(() => [['', 'Any kind'], ...[...new Set(all.map(e => whatOf(e).label))].sort().map(l => [l, l])], [all])
+  const extra = (what ? 1 : 0) + (source ? 1 : 0) + (mine ? 1 : 0)
+  const filtered = q || status || vendor || extra || pidF || period !== 'all'
+  const clear = () => { setQ(''); setStatus(''); setVendor(''); setWhat(''); setSource(''); setMine(false); setPidF(''); setPeriod('all') }
+  const showBills = (f) => { clear(); if (f.status) setStatus(f.status); if (f.vendor) setVendor(f.vendor); if (f.what) { setWhat(f.what); setMore(true) } if (f.pid) setPidF(f.pid); if (f.period) setPeriod(f.period); go('bills') }
 
-  // keepOpen: a correction or a payment-log step leaves the bill on screen
+  const opened = openId ? all.find(e => e.id === openId) : null
+  const at = opened ? toVerify.findIndex(e => e.id === opened.id) : -1
+
   // once money has moved (or a budget bill is verified), check the property's payment log
   const askLog = (items) => {
     const ids = items.filter(i => i.pid && !i.payment).map(i => i.id)
     setPaying(null); setParam({ exp: null }); setLogging(ids.length ? ids : null); reload()
   }
   const logItems = logging ? logging.map(id => all.find(e => e.id === id)).filter(Boolean) : []
-  const changed = (keepOpen) => { setPaying(null); setBudgetAct(null); if (keepOpen !== true) setParam({ exp: null }); reload() }
-
-  if (err && !data) return <Warn>{err}</Warn>
-  if (!data) return <div aria-busy="true" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>{[76, 260].map((h, i) => <div key={i} style={{ height: h, borderRadius: 12, background: C.panel, opacity: 0.6 }} />)}</div>
-
-  const row = (e, n, withVendor = true) => {
-    const st = statusOf(e)
-    const cat = whatOf(e)
-    const att = attendanceRead(e)
-    return (
-      <button key={e.id} type="button" onClick={() => setParam({ exp: e.id })}
-        style={{ display: 'flex', alignItems: 'center', gap: 11, width: '100%', textAlign: 'left', padding: '10px 14px', minHeight: 56, background: 'none', border: 'none', borderTop: n ? `1px solid ${C.border}` : 'none', color: C.text, cursor: 'pointer', fontFamily: F }}>
-        {withVendor ? <Avatar name={e.name} /> : <span aria-hidden="true" style={{ width: 30, textAlign: 'center', fontSize: 17 }}>{cat.icon}</span>}
-        <span style={{ flex: 1, minWidth: 0 }}>
-          <span style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
-            <span style={{ fontSize: 13.5, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%' }}>{withVendor ? e.name : `${cat.label}${e.merchant ? ` · ${e.merchant}` : ''}`}</span>
-            {e.source === 'budget' && <Chip ink={M.blue} soft={M.blueSoft}>Budget</Chip>}
-            {e.dup && e.status === 'submitted' && <Chip ink={M.amber} soft={M.amberSoft} title={`Same amount and day as ${e.dup}`}>Duplicate?</Chip>}
-            {e.status === 'submitted' && e.pid && att?.short && <Chip ink={att.tone === 'ok' ? M.green : att.tone === 'warn' ? M.red : M.amber} soft={att.tone === 'ok' ? M.greenSoft : att.tone === 'warn' ? M.redSoft : M.amberSoft} title="From the vendor’s attendance that day">{att.tone === 'ok' ? '✓ ' : ''}{att.short}</Chip>}
-            {unlogged(e) && queue !== 'unlogged' && <Chip ink={M.amber} soft={M.amberSoft} title="Not in the property’s payment log yet">Not in PID log</Chip>}
-            {e.edited_by && <Chip ink={M.grey} soft={M.greySoft} title={`Corrected by ${e.edited_by}`}>Corrected</Chip>}
-          </span>
-          <span style={{ display: 'block', fontSize: 12, color: C.muted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {withVendor && <>{cat.icon} {cat.label}{e.merchant ? ` · ${e.merchant}` : ''} · </>}{dayLabel(e.spent_on)}{e.pid ? ` · ${e.property || 'PID ' + e.pid}` : ''} · {e.ref}
-          </span>
-        </span>
-        <span style={{ textAlign: 'right', flexShrink: 0 }}>
-          <span style={{ display: 'block', fontSize: 14.5, fontWeight: 700, fontVariantNumeric: 'tabular-nums', textDecoration: e.status === 'rejected' ? 'line-through' : 'none' }}>{rupee(e.counted)}</span>
-          {queue === 'all' || queue === 'done' ? <Chip ink={st.ink} soft={st.soft}>{st.label}</Chip> : <span style={{ fontSize: 11.5, color: C.muted }}>{whenLabel(e.created_at)}</span>}
-        </span>
-      </button>
-    )
+  // keepOpen: a correction or a payment-log step leaves the bill on screen.
+  // Deciding a bill that was waiting moves straight to the next one waiting.
+  const changed = (keepOpen) => {
+    setPaying(null); setBudgetAct(null)
+    if (keepOpen !== true) setParam({ exp: at >= 0 && toVerify.length > 1 ? toVerify[(at + 1) % toVerify.length].id : null })
+    reload()
+  }
+  const download = () => {
+    const url = URL.createObjectURL(new Blob([toCsv(list)], { type: 'text/csv' }))
+    const a = document.createElement('a'); a.href = url; a.download = `vendor-bills-${today}.csv`; a.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
 
+  if (err && !data) return <Warn>{err}</Warn>
+  if (!data) return <div aria-busy="true" style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 1180, margin: '0 auto' }}>{[40, 300].map((h, i) => <div key={i} style={{ height: h, borderRadius: 12, background: C.panel, opacity: 0.6 }} />)}</div>
+
+  const open = (e) => setParam({ exp: e.id })
+  const rowBtn = { display: 'grid', alignItems: 'center', gap: 14, width: '100%', textAlign: 'left', padding: '11px 16px', minHeight: 54, background: 'none', border: 'none', borderTop: `1px solid ${C.border}`, color: C.text, cursor: 'pointer', fontFamily: F }
+  const two = (a, b) => <span style={{ minWidth: 0 }}><span style={{ display: 'block', fontSize: 13.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a}</span>{b && <span style={{ display: 'block', fontSize: 12, color: C.muted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{b}</span>}</span>
+  const whatLine = (e) => `${whatOf(e).label}${e.merchant ? ` · ${e.merchant}` : ''}`
+  const whereLine = (e) => e.pid ? (e.property || `PID ${e.pid}`) : 'No property'
+  const pidTag = (e) => e.property ? (/^\d+$/.test(e.pid) ? `PID ${e.pid}` : e.pid) : ''
+  const amount = (e, sub) => (
+    <span style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+      <span style={{ display: 'block', fontSize: 14.5, fontWeight: 700, fontVariantNumeric: 'tabular-nums', textDecoration: e.status === 'rejected' ? 'line-through' : 'none', color: e.status === 'rejected' ? C.muted : C.text }}>{rupee(e.counted)}</span>
+      {sub && <span style={{ display: 'block', fontSize: 12, color: C.muted }}>{sub}</span>}
+    </span>
+  )
+  // a phone row: who and how much, then what, when and where
+  const phoneRow = (e, right) => (
+    <button key={e.id} type="button" className="xp-row" onClick={() => open(e)} style={{ ...rowBtn, gridTemplateColumns: 'minmax(0,1fr) auto' }}>
+      <span style={{ minWidth: 0 }}>
+        {two(<b style={{ fontWeight: 600 }}>{e.name}</b>, `${whatLine(e)} · ${short(e.spent_on)} · ${whereLine(e)}`)}
+        {flagsOf(e).length > 0 && <span style={{ display: 'block', marginTop: 4 }}><Flags e={e} /></span>}
+      </span>
+      {amount(e, right)}
+    </button>
+  )
+  const st = (e) => { const s = statusOf(e); return <Dot ink={s.ink}>{s.label}</Dot> }
+  const th = (label, key, align) => {
+    const on = key && sort.key === key
+    return (
+      <span key={label} style={{ textAlign: align || 'left' }}>
+        {key ? <button type="button" onClick={() => setSort(s => ({ key, dir: s.key === key ? -s.dir : key === 'vendor' ? 1 : -1 }))} aria-label={`Sort by ${label}`}
+          style={{ background: 'none', border: 'none', padding: 0, font: 'inherit', color: on ? C.text : 'inherit', cursor: 'pointer' }}>{label}{on ? (sort.dir === 1 ? ' ↑' : ' ↓') : ''}</button> : label}
+      </span>
+    )
+  }
+  const VERIFY_COLS = 'minmax(130px,1fr) minmax(150px,1.3fr) minmax(130px,1.1fr) minmax(150px,1.1fr) 92px'
+  const BILL_COLS = '78px minmax(130px,1fr) minmax(150px,1.3fr) minmax(130px,1.1fr) 112px 92px'
+  const headRow = { display: 'grid', gap: 14, padding: '9px 16px', fontSize: 12, color: C.muted, borderTop: `1px solid ${C.border}`, background: 'var(--hi-faint, rgba(255,255,255,.03))' }
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 14, fontFamily: F, maxWidth: 1180, margin: '0 auto' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16, fontFamily: F, color: C.text, maxWidth: 1180, margin: '0 auto' }}>
+      <style>{`.xp-row:hover{background:var(--hi-faint, rgba(255,255,255,.04)) !important}.xp-row:focus-visible,.xp-tab:focus-visible{outline:2px solid var(--accent,#c8963e);outline-offset:-2px}`}</style>
       {err && <Warn>{err}</Warn>}
 
-      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-        <Stat label="To verify" value={counts.verify.n} sub={counts.verify.n ? `${rupee(counts.verify.amt)}${counts.verify.mine ? ` · ${counts.verify.mine} for you` : ''}` : 'Nothing waiting'} tone={counts.verify.n ? M.amber : undefined}
-          on={view === 'bills' && queue === 'verify'} onClick={() => setParam({ view: null, q: 'verify' })} />
-        <Stat label="To pay" value={rupee(counts.pay.amt)} sub={counts.pay.n ? `${counts.pay.n} claim${counts.pay.n === 1 ? '' : 's'} · ${counts.pay.vendors.size} vendor${counts.pay.vendors.size === 1 ? '' : 's'}` : 'Nothing owed'} tone={counts.pay.n ? M.blue : undefined}
-          on={view === 'bills' && queue === 'pay'} onClick={() => setParam({ view: null, q: 'pay' })} />
-        <Stat label="Paid out this month" value={rupee(num(data.paid_this_month) + num(data.topups_this_month))} sub={`${rupee(data.paid_this_month)} claims · ${rupee(data.topups_this_month)} budgets`} />
-        <Stat label="Budgets" value={running.length} sub={needTop.length ? `${needTop.length} need a top-up` : running.length ? 'All have money left' : 'None running'} tone={needTop.length ? M.red : undefined}
-          on={view === 'budgets'} onClick={() => setParam({ view: 'budgets' })} />
-      </div>
-
-      <div role="tablist" style={{ display: 'flex', gap: 6 }}>
-        {[['bills', 'Bills & claims'], ['budgets', `Budgets${running.length ? ` · ${running.length}` : ''}`]].map(([k, l]) => (
-          <button key={k} role="tab" aria-selected={view === k} type="button" onClick={() => setParam({ view: k === 'budgets' ? 'budgets' : null })}
-            style={{ minHeight: 38, padding: '0 14px', borderRadius: 9, border: `1px solid ${view === k ? C.accent : C.border}`, background: view === k ? 'rgba(200,150,62,0.12)' : C.panel, color: view === k ? C.accent : C.dim, fontWeight: 600, fontSize: 13, cursor: 'pointer', fontFamily: F }}>{l}</button>
+      {/* one row of navigation, and the counts live on it */}
+      <div role="tablist" style={{ display: 'flex', gap: phone ? 18 : 26, borderBottom: `1px solid ${C.border}`, overflowX: 'auto' }}>
+        {[['todo', 'To do', todoCount], ['bills', 'All bills', null], ['budgets', 'Budgets', running.length], ['spend', 'Spend', null]].map(([k, l, n]) => (
+          <button key={k} role="tab" aria-selected={view === k} type="button" className="xp-tab" onClick={() => go(k)}
+            style={{ flexShrink: 0, display: 'flex', alignItems: 'center', gap: 7, minHeight: 42, padding: '0 2px', background: 'none', border: 'none', borderBottom: `2px solid ${view === k ? C.accent : 'transparent'}`, marginBottom: -1, color: view === k ? C.text : C.dim, fontWeight: 600, fontSize: 14, cursor: 'pointer', fontFamily: F }}>
+            {l}
+            {n ? <span style={{ fontSize: 12, fontWeight: 600, color: k === 'todo' ? 'var(--on-accent, #1a1408)' : C.dim, background: k === 'todo' ? C.accent : C.input, borderRadius: 9, padding: '1px 7px', fontVariantNumeric: 'tabular-nums' }}>{n}</span> : null}
+          </button>
         ))}
       </div>
 
-      {view === 'bills' && (
-        <Panel title={QUEUES.find(x => x[0] === queue)[1]} meta={`${list.length} · ${rupee(listTotal)}`}>
-          <div style={{ display: 'flex', gap: 6, padding: '10px 14px 0', overflowX: 'auto' }}>
-            {QUEUES.map(([k, l]) => {
-              const n = k === 'verify' ? counts.verify.n : k === 'pay' ? counts.pay.n : k === 'unlogged' ? counts.unlogged.n : null
-              return (
-                <button key={k} type="button" aria-pressed={queue === k} onClick={() => setParam({ q: k })}
-                  style={{ flexShrink: 0, minHeight: 34, padding: '0 12px', borderRadius: 17, border: `1px solid ${queue === k ? C.accent : C.border}`, background: queue === k ? 'rgba(200,150,62,0.12)' : 'transparent', color: queue === k ? C.accent : C.dim, fontSize: 12.5, fontWeight: 600, cursor: 'pointer', fontFamily: F }}>
-                  {l}{n ? ` · ${n}` : ''}
+      {/* ── To do ── */}
+      {view === 'todo' && (
+        <div style={{ display: 'grid', gridTemplateColumns: phone ? '1fr' : 'minmax(0,1fr) 300px', gap: 16, alignItems: 'start' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}>
+            <section style={card}>
+              <SectionHead title="Verify" count={toVerify.length ? `${toVerify.length} bill${toVerify.length === 1 ? '' : 's'}` : null} amount={toVerify.length ? verifyAmt : null}
+                right={mineCount > 0 && mineCount < toVerify.length ? <span style={{ fontSize: 12.5, color: C.muted }}>{mineCount} on your properties</span> : null} />
+              {toVerify.length === 0 && <div style={{ padding: '0 16px 16px', fontSize: 13, color: C.muted }}>Nothing to verify. A bill a vendor sends from their app shows here.</div>}
+              {toVerify.length > 0 && !phone && <div style={{ ...headRow, gridTemplateColumns: VERIFY_COLS }}><span>Vendor</span><span>For</span><span>Property</span><span>Check</span><span style={{ textAlign: 'right' }}>Amount</span></div>}
+              {toVerify.map(e => phone ? phoneRow(e, whenLabel(e.created_at)) : (
+                <button key={e.id} type="button" className="xp-row" onClick={() => open(e)} style={{ ...rowBtn, gridTemplateColumns: VERIFY_COLS }}>
+                  {two(<b style={{ fontWeight: 600 }}>{e.name}</b>, e.source === 'budget' ? 'From their budget' : 'Own money')}
+                  {two(whatLine(e), `${short(e.spent_on)} · ${e.ref}`)}
+                  {two(whereLine(e), e.pid ? `${pidTag(e)}${e.mine ? ' · yours to check' : e.owners?.length ? ` · owner ${e.owners.join(', ')}` : ''}` : '')}
+                  <Flags e={e} />
+                  {amount(e, whenLabel(e.created_at))}
                 </button>
-              )
-            })}
-          </div>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', padding: '10px 14px' }}>
-            <SearchField value={q} onChange={setQ} placeholder="Vendor, bill no., shop, property…" ariaLabel="Search bills" count={list.length} total={all.filter(e => inQueue(e, queue)).length} />
-            <Select label="Vendor" value={vendor} onChange={setVendor} options={vendorOptions} />
-            <Select label="Category" value={category} onChange={setCategory} options={[['', 'All kinds'], ...Object.entries(CATEGORY).map(([k, v]) => [k, v.label])]} />
-            <Select label="Paid from" value={source} onChange={setSource} options={[['', 'Own money + budget'], ['own', 'Own money'], ['budget', 'Budget']]} />
-            <Select label="Whose" value={whose} onChange={setWhose} options={[['', 'Everyone’s'], ['mine', 'For me to check']]} />
-            <Select label="Sort" value={sort} onChange={setSort} options={SORTS} />
-            {filtered && <Btn small onClick={() => { setQ(''); setVendor(''); setCategory(''); setSource(''); setWhose('') }}>Clear</Btn>}
+              ))}
+            </section>
+
+            <section style={card}>
+              <SectionHead title="Pay back" count={payGroups.length ? `${payGroups.length} vendor${payGroups.length === 1 ? '' : 's'}` : null} amount={payGroups.length ? payAmt : null} />
+              {payGroups.length === 0 && <div style={{ padding: '0 16px 16px', fontSize: 13, color: C.muted }}>Nothing owed. Approved claims a vendor paid for themselves wait here.</div>}
+              {payGroups.map(g => {
+                const total = g.reduce((t, e) => t + num(e.counted), 0)
+                return (
+                  <div key={g[0].vendor_id} style={{ borderTop: `1px solid ${C.border}`, padding: '12px 16px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 11, flexWrap: 'wrap' }}>
+                      <Avatar name={g[0].name} size={32} />
+                      <span style={{ flex: 1, minWidth: 120 }}>
+                        <span style={{ display: 'block', fontSize: 14, fontWeight: 600 }}>{g[0].name}</span>
+                        <span style={{ fontSize: 12, color: C.muted }}>{g[0].upi ? <>UPI <span style={{ fontFamily: MONO, userSelect: 'all', color: C.dim }}>{g[0].upi}</span></> : 'No UPI on file'}</span>
+                      </span>
+                      <span style={{ fontSize: 17, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{rupee(total)}</span>
+                      <Btn tone="primary" onClick={() => setPaying(g)}>Record payment</Btn>
+                    </div>
+                    <div style={{ marginTop: 8, paddingLeft: phone ? 0 : 43 }}>
+                      {g.map(e => (
+                        <button key={e.id} type="button" className="xp-row" onClick={() => open(e)}
+                          style={{ display: 'flex', gap: 10, alignItems: 'baseline', width: '100%', textAlign: 'left', padding: '5px 8px', margin: '0 -8px', background: 'none', border: 'none', borderRadius: 7, color: C.dim, cursor: 'pointer', fontFamily: F, fontSize: 12.5 }}>
+                          <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{whatLine(e)} · {short(e.spent_on)} · {whereLine(e)}</span>
+                          <span style={{ fontVariantNumeric: 'tabular-nums' }}>{rupee(e.counted)}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )
+              })}
+            </section>
           </div>
 
-          {list.length === 0 && (filtered
-            ? <Empty icon="🔎" title="Nothing matches">Try a different search, or clear the filters.</Empty>
-            : queue === 'verify' ? <Empty icon="✓" title="Nothing to verify">When a vendor sends a bill from the Claims tab in their app, it lands here to be checked.</Empty>
-            : queue === 'unlogged' ? <Empty icon="✓" title="Every verified claim is in its property’s log">A verified claim against a property that is missing from that property’s payment log shows here, to be added in one step.</Empty>
-            : queue === 'pay' ? <Empty icon="₹" title="Nothing to pay">Approved claims that vendors paid for themselves wait here until you record the payment.</Empty>
-            : all.length === 0 ? <Empty icon="🧾" title="No bills yet">Vendors raise expenses from the Claims tab in their Attend app. Give a vendor a budget from the Budgets view to get them started.</Empty>
-            : <Empty icon="·" title="Nothing here">No bills in this list.</Empty>)}
-
-          {queue === 'pay' ? payGroups.map((g, gi) => {
-            const total = g.reduce((t, e) => t + num(e.counted), 0)
-            return (
-              <div key={g[0].vendor_id} style={{ borderTop: `1px solid ${C.border}`, marginTop: gi ? 0 : 0 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', background: 'rgba(127,147,184,0.06)', flexWrap: 'wrap' }}>
-                  <Avatar name={g[0].name} />
-                  <span style={{ flex: 1, minWidth: 120 }}>
-                    <span style={{ display: 'block', fontSize: 13.5, fontWeight: 600 }}>{g[0].name}</span>
-                    <span style={{ fontSize: 12, color: C.muted }}>{g.length} claim{g.length === 1 ? '' : 's'}{g[0].upi ? ` · ${g[0].upi}` : ''}</span>
-                  </span>
-                  <Btn tone="primary" onClick={() => setPaying(g)}>Pay {rupee(total)}</Btn>
-                </div>
-                {g.map((e, n) => row(e, n + 1, false))}
+          {/* the rail: money this month, budgets, and the one housekeeping job */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}>
+            <section style={{ ...card, padding: 16 }}>
+              <div style={{ fontSize: 12.5, color: C.muted }}>Paid out this month</div>
+              <div style={{ fontSize: 26, fontWeight: 700, marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>{rupee(num(data.paid_this_month) + num(data.topups_this_month))}</div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 5, marginTop: 10, fontSize: 13 }}>
+                {[['Claims paid back', data.paid_this_month], ['Budgets funded', data.topups_this_month]].map(([l, v]) => (
+                  <div key={l} style={{ display: 'flex', justifyContent: 'space-between', gap: 10 }}><span style={{ color: C.dim }}>{l}</span><span style={{ fontVariantNumeric: 'tabular-nums' }}>{rupee(v)}</span></div>
+                ))}
               </div>
-            )
-          }) : list.map((e, n) => row(e, n))}
-        </Panel>
+              <div style={{ marginTop: 12, fontSize: 12.5 }}><LinkBtn onClick={() => go('spend')}>See where it went</LinkBtn></div>
+            </section>
+
+            <section style={{ ...card, padding: 16 }}>
+              <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
+                <h3 style={{ margin: 0, fontSize: 13.5, fontWeight: 600, flex: 1 }}>Budgets</h3>
+                <span style={{ fontSize: 12.5 }}><LinkBtn onClick={() => go('budgets')}>{running.length ? 'Manage' : 'Give one'}</LinkBtn></span>
+              </div>
+              {running.length === 0 && <div style={{ fontSize: 12.5, color: C.muted, marginTop: 8 }}>No vendor is carrying a budget.</div>}
+              {running.map(b => {
+                const tone = budgetTone(b)
+                const ink = tone === 'out' ? M.red : tone === 'low' ? M.amber : M.green
+                const restore = Math.max(num(b.limit) - num(b.balance), 0)
+                return (
+                  <div key={b.id} style={{ marginTop: 12 }}>
+                    <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, fontSize: 13 }}>
+                      <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{b.name}</span>
+                      <span style={{ fontVariantNumeric: 'tabular-nums' }}><b>{rupee(b.balance)}</b> <span style={{ color: C.muted }}>of {rupee(b.limit)}</span></span>
+                    </div>
+                    <div style={{ height: 5, borderRadius: 3, background: C.input, overflow: 'hidden', marginTop: 5 }}><div style={{ width: `${(1 - budgetUse(b)) * 100}%`, height: '100%', background: ink, borderRadius: 3 }} /></div>
+                    {tone !== 'ok' && <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 7 }}><span style={{ flex: 1 }}><Dot ink={ink}>{tone === 'out' ? 'Used up' : 'Running low'}</Dot></span><Btn small tone="primary" onClick={() => setBudgetAct({ kind: 'topup', budget: b })}>Top up {rupee(restore)}</Btn></div>}
+                  </div>
+                )
+              })}
+            </section>
+
+            {notLogged.length > 0 && (
+              <section style={{ ...card, padding: 16 }}>
+                <h3 style={{ margin: 0, fontSize: 13.5, fontWeight: 600 }}>Property payment logs</h3>
+                <div style={{ fontSize: 12.5, color: C.dim, marginTop: 6, lineHeight: 1.5 }}>
+                  {notLogged.length} verified bill{notLogged.length === 1 ? ' is' : 's are'} not in {notLogged.length === 1 ? 'its' : 'their'} property’s payment log, so {rupee(notLogged.reduce((t, e) => t + num(e.counted), 0))} is not counted against those properties.
+                </div>
+                <div style={{ display: 'flex', gap: 12, alignItems: 'center', marginTop: 10, flexWrap: 'wrap' }}>
+                  <Btn small onClick={() => setLogging(notLogged.map(e => e.id))}>Add them</Btn>
+                  <span style={{ fontSize: 12.5 }}><LinkBtn onClick={() => showBills({ status: 'unlogged' })}>See the bills</LinkBtn></span>
+                </div>
+              </section>
+            )}
+          </div>
+        </div>
       )}
 
+      {/* ── All bills ── */}
+      {view === 'bills' && (
+        <section style={card}>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', padding: '12px 16px' }}>
+            <SearchField value={q} onChange={setQ} placeholder="Vendor, bill no., shop, property…" ariaLabel="Search bills" count={list.length} total={all.length} />
+            <Select label="Status" value={status} onChange={setStatus} options={STATUSES} />
+            <Select label="Period" value={period} onChange={setPeriod} options={PERIODS} />
+            <Select label="Vendor" value={vendor} onChange={setVendor} options={vendorOptions} style={{ maxWidth: 170 }} />
+            <Btn onClick={() => setMore(m => !m)} tone={extra ? 'primary' : undefined}>{more ? 'Fewer filters' : `More filters${extra ? ` · ${extra}` : ''}`}</Btn>
+            {pidF && <Btn tone="primary" onClick={() => setPidF('')} title="Show every property">{/^\d+$/.test(pidF) ? 'PID ' : ''}{pidF} ✕</Btn>}
+            {filtered && <LinkBtn onClick={clear}><span style={{ fontSize: 12.5 }}>Clear</span></LinkBtn>}
+          </div>
+          {more && (
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', padding: '0 16px 12px' }}>
+              <Select label="Kind" value={what} onChange={setWhat} options={whatOptions} />
+              <Select label="Paid from" value={source} onChange={setSource} options={[['', 'Own money or budget'], ['own', 'Own money'], ['budget', 'Budget']]} />
+              <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 13, color: C.dim, minHeight: 38, cursor: 'pointer' }}>
+                <input type="checkbox" checked={mine} onChange={e => setMine(e.target.checked)} style={{ width: 16, height: 16, accentColor: '#c8963e' }} />On my properties
+              </label>
+              {phone && <Select label="Sort" value={`${sort.key}:${sort.dir}`} onChange={v => { const [key, dir] = v.split(':'); setSort({ key, dir: Number(dir) }) }} options={[['date:-1', 'Newest first'], ['date:1', 'Oldest first'], ['amount:-1', 'Amount: high to low'], ['amount:1', 'Amount: low to high'], ['vendor:1', 'Vendor A to Z']]} />}
+            </div>
+          )}
+
+          {list.length === 0 && (all.length === 0
+            ? <Empty title="No bills yet">Vendors send expenses from the Claims tab in their Attend app. Give a vendor a budget from Budgets to get them started.</Empty>
+            : <Empty title="No bills match">Try a different search, or <LinkBtn onClick={clear}>clear the filters</LinkBtn>.</Empty>)}
+
+          {list.length > 0 && !phone && (
+            <div style={{ ...headRow, gridTemplateColumns: BILL_COLS }}>{th('Spent on', 'date')}{th('Vendor', 'vendor')}{th('For')}{th('Property')}{th('Status')}{th('Amount', 'amount', 'right')}</div>
+          )}
+          {list.map(e => phone ? phoneRow(e, st(e)) : (
+            <button key={e.id} type="button" className="xp-row" onClick={() => open(e)} style={{ ...rowBtn, minHeight: 50, gridTemplateColumns: BILL_COLS }}>
+              <span style={{ fontSize: 13, color: C.dim, whiteSpace: 'nowrap' }}>{short(e.spent_on)}</span>
+              {two(<b style={{ fontWeight: 600 }}>{e.name}</b>, e.source === 'budget' ? 'From their budget' : '')}
+              {two(whatLine(e), `${e.ref}${e.edited_by ? ' · corrected' : ''}`)}
+              {two(whereLine(e), e.pid ? `${pidTag(e)}${unlogged(e) ? ' · not in its payment log' : ''}` : '')}
+              {st(e)}
+              {amount(e)}
+            </button>
+          ))}
+          {list.length > 0 && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', padding: '11px 16px', borderTop: `1px solid ${C.border}`, fontSize: 13 }}>
+              <span style={{ color: C.muted }}>{list.length} bill{list.length === 1 ? '' : 's'}</span>
+              <span style={{ fontSize: 12.5 }}><LinkBtn onClick={download}>Download as CSV</LinkBtn></span>
+              <span style={{ marginLeft: 'auto', color: C.muted }}>Total</span>
+              <b style={{ fontVariantNumeric: 'tabular-nums' }}>{rupee(listTotal)}</b>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* ── Budgets ── */}
       {view === 'budgets' && (
         <>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
             <div style={{ flex: 1, minWidth: 200, fontSize: 12.5, color: C.muted, lineHeight: 1.5 }}>
               Money a vendor carries for a purpose. Each bill they file comes off it; a top-up restores it and starts the next round.
             </div>
-            <Btn tone="primary" onClick={() => setBudgetAct({ kind: 'open' })}>+ Give a budget</Btn>
+            <Btn tone="primary" onClick={() => setBudgetAct({ kind: 'open' })}>Give a budget</Btn>
           </div>
-          {running.length === 0 && (
-            <Panel title="Running budgets">
-              <Empty icon="👛" title="No budgets running">Give a vendor a budget — say ₹5,000 for travel. They file each cab or fuel bill against it from their app, and you top it up when it runs out.</Empty>
-            </Panel>
-          )}
-          <div style={{ display: 'grid', gridTemplateColumns: phone ? '1fr' : 'repeat(auto-fill, minmax(340px, 1fr))', gap: 12 }}>
-            {[...running].sort((a, b) => num(a.balance) / num(a.limit) - num(b.balance) / num(b.limit)).map(b => (
-              <BudgetCard key={b.id} b={b} bills={all.filter(e => e.budget_id === b.id && e.source === 'budget')}
-                onAct={(kind, budget) => setBudgetAct({ kind, budget })} onOpenBill={e => setParam({ exp: e.id })} />
+          <section style={card}>
+            <SectionHead title="Running" count={running.length ? `${running.length} budget${running.length === 1 ? '' : 's'}` : null}
+              right={running.length ? <span style={{ fontSize: 12.5, color: C.muted }}>{rupee(running.reduce((t, b) => t + Math.max(num(b.balance), 0), 0))} with vendors now</span> : null} />
+            {running.length === 0 && <div style={{ padding: '0 16px 16px', fontSize: 13, color: C.muted, lineHeight: 1.5 }}>No budgets running. Give a vendor one, say ₹5,000 for travel: they file each cab or fuel bill against it from their app, and you top it up when it runs out.</div>}
+            {running.map(b => (
+              <BudgetRow key={b.id} b={b} phone={phone} bills={all.filter(e => e.budget_id === b.id && e.source === 'budget')}
+                onAct={(kind, budget) => setBudgetAct({ kind, budget })} onOpenBill={open} />
             ))}
-          </div>
+          </section>
           {budgets.some(b => !b.active) && (
             <div>
               <Btn small onClick={() => setShowClosed(s => !s)}>{showClosed ? 'Hide closed budgets' : `Closed budgets · ${budgets.filter(b => !b.active).length}`}</Btn>
               {showClosed && (
-                <div style={{ display: 'grid', gridTemplateColumns: phone ? '1fr' : 'repeat(auto-fill, minmax(340px, 1fr))', gap: 12, marginTop: 10 }}>
+                <section style={{ ...card, marginTop: 10 }}>
                   {budgets.filter(b => !b.active).map(b => (
-                    <BudgetCard key={b.id} b={b} bills={all.filter(e => e.budget_id === b.id && e.source === 'budget')} onAct={() => {}} onOpenBill={e => setParam({ exp: e.id })} />
+                    <BudgetRow key={b.id} b={b} phone={phone} bills={all.filter(e => e.budget_id === b.id && e.source === 'budget')} onAct={() => {}} onOpenBill={open} />
                   ))}
-                </div>
+                </section>
               )}
             </div>
           )}
         </>
       )}
 
+      {/* ── Spend ── */}
+      {view === 'spend' && <SpendView all={all} today={today} phone={phone} period={spendPeriod} setPeriod={setSpendPeriod} onDrill={f => showBills({ ...f, period: spendPeriod })} />}
+
       {opened && !paying && !logging && (
         <BillSheet key={opened.id + opened.status + (opened.edited_at || '')} e={opened} budget={budgetById[opened.budget_id]} properties={data.properties || []} today={today} phone={phone}
+          nav={at >= 0 && toVerify.length > 1 ? { at: at + 1, of: toVerify.length, prev: () => open(toVerify[(at - 1 + toVerify.length) % toVerify.length]), next: () => open(toVerify[(at + 1) % toVerify.length]) } : null}
           onClose={() => setParam({ exp: null })} onChanged={changed} onPay={setPaying} onLog={askLog} />
       )}
       {paying && <PaySheet items={paying} today={today} phone={phone} onClose={() => setPaying(null)} onPaid={askLog} />}
