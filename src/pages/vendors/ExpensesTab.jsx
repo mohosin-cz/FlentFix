@@ -6,7 +6,7 @@ import { initials, avatarColor, signedDocUrls, signedDocUrl } from '../../utils/
 import { isPdfPath, typeForPath } from '../../utils/assetFiles'
 import DocViewer from '../../components/vendor/DocViewer'
 import SearchField from '../../components/vendor/SearchField'
-import { CATEGORY, SUB, whatOf, METHOD, M, statusOf, num, rupee, todayIST, dayLabel, whenLabel, budgetUse, budgetTone } from '../../utils/expenses'
+import { CATEGORY, SUB, VEHICLE, travelOf, whatOf, METHOD, M, statusOf, num, rupee, todayIST, dayLabel, whenLabel, budgetUse, budgetTone } from '../../utils/expenses'
 
 // Vendor management → Expenses.
 //
@@ -239,7 +239,7 @@ function PaymentLog({ e, onChanged }) {
 
 // Correct what the vendor typed.
 function EditBill({ e, properties, today, onDone, onCancel }) {
-  const [f, setF] = useState({ amount: String(num(e.amount)), category: e.category, sub: e.sub || '', spent_on: e.spent_on, pid: e.pid || '', merchant: e.merchant || '', note: e.note || '' })
+  const [f, setF] = useState({ amount: String(num(e.amount)), category: e.category, sub: e.sub || '', spent_on: e.spent_on, pid: e.pid || '', merchant: e.merchant || '', note: e.note || '', vehicle: e.vehicle || '', people: e.people ? String(e.people) : '' })
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const set = (k, v) => setF(x => ({ ...x, [k]: v }))
@@ -248,7 +248,7 @@ function EditBill({ e, properties, today, onDone, onCancel }) {
 
   async function save() {
     setBusy(true); setErr('')
-    const { error } = await supabase.rpc('vendor_expense_edit', { p_id: e.id, p_amount: Number(f.amount), p_category: f.category, p_spent_on: f.spent_on, p_pid: f.pid.trim() || null, p_merchant: f.merchant.trim() || null, p_note: f.note.trim() || null, p_sub: f.category === 'materials' ? (f.sub || null) : null })
+    const { error } = await supabase.rpc('vendor_expense_edit', { p_id: e.id, p_amount: Number(f.amount), p_category: f.category, p_spent_on: f.spent_on, p_pid: f.pid.trim() || null, p_merchant: f.merchant.trim() || null, p_note: f.note.trim() || null, p_sub: f.category === 'materials' ? (f.sub || null) : null, p_vehicle: f.category === 'travel' ? (f.vehicle || null) : null, p_people: f.category === 'travel' && Number(f.people) > 0 ? Number(f.people) : null })
     setBusy(false)
     if (error) { setErr(error.message); return }
     onDone()
@@ -263,6 +263,12 @@ function EditBill({ e, properties, today, onDone, onCancel }) {
         {f.category === 'materials' && (
           <Field label="Bought or paid for"><Select label="Job cost" value={f.sub} onChange={v => set('sub', v)} options={[['', 'Not said'], ...Object.entries(SUB).map(([k, v]) => [k, v.label])]} /></Field>
         )}
+        {f.category === 'travel' && (
+          <Field label="Travelled by"><Select label="Vehicle" value={f.vehicle} onChange={v => set('vehicle', v)} options={[['', 'Not said'], ...Object.entries(VEHICLE)]} /></Field>
+        )}
+        {f.category === 'travel' && (
+          <Field label="People travelled"><input value={f.people} inputMode="numeric" placeholder="Not said" onChange={ev => set('people', ev.target.value.replace(/[^0-9]/g, '').slice(0, 2))} style={inputStyle} /></Field>
+        )}
         <Field label="Spent on"><input type="date" value={f.spent_on} max={today} onChange={ev => set('spent_on', ev.target.value)} style={inputStyle} /></Field>
         <Field label="Property (PID)" hint={badPid ? undefined : prop ? prop.name : 'Leave empty if it was not for one property'}>
           <input value={f.pid} list="exp-pids" onChange={ev => set('pid', ev.target.value)} placeholder="PID or name" style={{ ...inputStyle, borderColor: badPid ? M.red : C.border }} />
@@ -274,7 +280,7 @@ function EditBill({ e, properties, today, onDone, onCancel }) {
       </div>
       {err && <Warn>{err}</Warn>}
       <div style={{ display: 'flex', gap: 8 }}>
-        <Btn tone="primary" onClick={save} disabled={busy || !(Number(f.amount) > 0) || !f.spent_on || badPid}>{busy ? 'Saving…' : 'Save corrections'}</Btn>
+        <Btn tone="primary" onClick={save} disabled={busy || !(Number(f.amount) > 0) || !f.spent_on || badPid || (f.category === 'travel' && f.people !== '' && !(Number(f.people) >= 1 && Number(f.people) <= 20))}>{busy ? 'Saving…' : 'Save corrections'}</Btn>
         <Btn onClick={onCancel} disabled={busy}>Cancel</Btn>
       </div>
       <div style={{ fontSize: 11.5, color: C.muted }}>What the vendor first sent is kept, and they see that it was corrected.</div>
@@ -303,6 +309,7 @@ function BillSheet({ e, budget, properties, today, phone, nav, onClose, onChange
     (orig.pid || '') !== (e.pid || '') && `property ${orig.pid ? 'PID ' + orig.pid : 'none'} → ${e.pid ? 'PID ' + e.pid : 'none'}`,
     (orig.merchant || '') !== (e.merchant || '') && `paid to “${orig.merchant || '—'}” → “${e.merchant || '—'}”`,
     (orig.note || '') !== (e.note || '') && 'note changed',
+    'vehicle' in orig && travelOf({ ...orig, category: 'travel' }) !== travelOf({ ...e, category: 'travel' }) && `travel ${travelOf({ ...orig, category: 'travel' }) || 'not said'} → ${travelOf({ ...e, category: 'travel' }) || 'not said'}`,
   ].filter(Boolean) : []
 
   async function run(fn, then) {
@@ -349,6 +356,7 @@ function BillSheet({ e, budget, properties, today, phone, nav, onClose, onChange
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 7, padding: '11px 12px', background: C.input, borderRadius: 10 }}>
         {row('For', cat.label)}
+        {e.category === 'travel' && row('Travelled by', travelOf(e) || 'Not said')}
         {row('Paid to', e.merchant)}
         {row('Spent on', dayLabel(e.spent_on, true))}
         {row('Property', e.pid ? `${e.property || ''} (PID ${e.pid})`.trim() : 'Not for one property')}
@@ -857,8 +865,8 @@ const VIEWS = ['todo', 'bills', 'budgets', 'spend']
 
 function toCsv(list) {
   const cell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`
-  const head = ['Bill no.', 'Spent on', 'Vendor', 'For', 'Paid to', 'PID', 'Property', 'Paid from', 'Status', 'Amount', 'Paid on', 'In property log']
-  const rows = list.map(e => [e.ref, e.spent_on, e.name, whatOf(e).label, e.merchant, e.pid, e.property, e.source === 'budget' ? 'Budget' : 'Own money', statusOf(e).label, num(e.counted), e.paid_on, e.pid ? (e.payment ? 'Yes' : 'No') : ''])
+  const head = ['Bill no.', 'Spent on', 'Vendor', 'For', 'Vehicle', 'People', 'Paid to', 'PID', 'Property', 'Paid from', 'Status', 'Amount', 'Paid on', 'In property log']
+  const rows = list.map(e => [e.ref, e.spent_on, e.name, whatOf(e).label, e.category === 'travel' ? VEHICLE[e.vehicle] : '', e.category === 'travel' ? e.people : '', e.merchant, e.pid, e.property, e.source === 'budget' ? 'Budget' : 'Own money', statusOf(e).label, num(e.counted), e.paid_on, e.pid ? (e.payment ? 'Yes' : 'No') : ''])
   return [head, ...rows].map(r => r.map(cell).join(',')).join('\n')
 }
 
@@ -1042,7 +1050,7 @@ export default function ExpensesTab() {
               {toVerify.map(e => phone ? phoneRow(e, whenLabel(e.created_at)) : (
                 <button key={e.id} type="button" className="xp-row" onClick={() => open(e)} style={{ ...rowBtn, gridTemplateColumns: VERIFY_COLS }}>
                   {two(<b style={{ fontWeight: 600 }}>{e.name}</b>, e.source === 'budget' ? 'From their budget' : 'Own money')}
-                  {two(whatLine(e), `${short(e.spent_on)} · ${e.ref}`)}
+                  {two(whatLine(e), [travelOf(e), short(e.spent_on), e.ref].filter(Boolean).join(' · '))}
                   {two(whereLine(e), e.pid ? `${pidTag(e)}${e.mine ? ' · yours to check' : e.owners?.length ? ` · owner ${e.owners.join(', ')}` : ''}` : '')}
                   <Flags e={e} />
                   {amount(e, whenLabel(e.created_at))}
@@ -1167,7 +1175,7 @@ export default function ExpensesTab() {
             <button key={e.id} type="button" className="xp-row" onClick={() => open(e)} style={{ ...rowBtn, minHeight: 50, gridTemplateColumns: BILL_COLS }}>
               <span style={{ fontSize: 13, color: C.dim, whiteSpace: 'nowrap' }}>{short(e.spent_on)}</span>
               {two(<b style={{ fontWeight: 600 }}>{e.name}</b>, e.source === 'budget' ? 'From their budget' : '')}
-              {two(whatLine(e), `${e.ref}${e.edited_by ? ' · corrected' : ''}`)}
+              {two(whatLine(e), [travelOf(e), e.ref, e.edited_by ? 'corrected' : ''].filter(Boolean).join(' · '))}
               {two(whereLine(e), e.pid ? `${pidTag(e)}${unlogged(e) ? ' · not in its payment log' : ''}` : '')}
               {st(e)}
               {amount(e)}

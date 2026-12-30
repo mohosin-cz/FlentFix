@@ -48,6 +48,16 @@ export function whatOf(e) {
   return { label: c.label, icon: c.icon }
 }
 
+// How a travel claim was made. Asked on the vendor's form, shown to the office.
+export const VEHICLE = { bike: 'Bike', auto: 'Auto', cab: 'Cab' }
+// "Cab · 3 people" — empty for anything that is not travel, or an older claim
+// sent before these were asked.
+export function travelOf(e) {
+  if (e?.category !== 'travel') return ''
+  const n = Number(e.people) || 0
+  return [VEHICLE[e.vehicle], n > 0 ? `${n} ${n === 1 ? 'person' : 'people'}` : ''].filter(Boolean).join(' · ')
+}
+
 export const METHOD = { upi: 'UPI', bank: 'Bank transfer', cash: 'Cash', other: 'Other' }
 
 // One status reads differently for the two kinds of bill: a budget bill is
