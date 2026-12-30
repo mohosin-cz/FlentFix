@@ -3,7 +3,7 @@ import { supabase } from '../../lib/supabase'
 import CaptureUpload from './CaptureUpload'
 import SitePicker from '../attend/SitePicker'
 import { newSubmissionId } from '../../utils/vendorOnboard'
-import { CATEGORY, SUB, orderedSubs, whatOf, METHOD, M, statusOf, num, rupee, todayIST, addDays, dayLabel, budgetUse, budgetTone, expenseFolder, VEHICLE, travelOf } from '../../utils/expenses'
+import { CATEGORY, SUB, orderedSubs, whatOf, METHOD, M, statusOf, num, rupee, todayIST, addDays, dayLabel, budgetUse, budgetTone, expenseFolder, VEHICLE, travelOf, rpcWithTravel } from '../../utils/expenses'
 
 // The vendor's money, in the portal: the budget they are carrying, and what
 // they are owed for things they paid for themselves.
@@ -123,7 +123,7 @@ function BillForm({ token, data, startSource, onDone, onClose }) {
 
   async function send() {
     setBusy(true); setErr('')
-    const { data: out, error } = await supabase.rpc('attend_expense_submit', {
+    const { data: out, error } = await rpcWithTravel(supabase, 'attend_expense_submit', {
       p_token: token, p_source: source, p_category: category, p_amount: amt, p_spent_on: spentOn,
       p_pid: noPid ? null : pid, p_merchant: merchant.trim() || null, p_note: note.trim() || null, p_docs: docs,
       p_sub: isJob ? sub : null,

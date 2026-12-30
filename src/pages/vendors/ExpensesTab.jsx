@@ -6,7 +6,7 @@ import { initials, avatarColor, signedDocUrls, signedDocUrl } from '../../utils/
 import { isPdfPath, typeForPath } from '../../utils/assetFiles'
 import DocViewer from '../../components/vendor/DocViewer'
 import SearchField from '../../components/vendor/SearchField'
-import { CATEGORY, SUB, VEHICLE, travelOf, whatOf, METHOD, M, statusOf, num, rupee, todayIST, dayLabel, whenLabel, budgetUse, budgetTone } from '../../utils/expenses'
+import { CATEGORY, SUB, VEHICLE, travelOf, rpcWithTravel, whatOf, METHOD, M, statusOf, num, rupee, todayIST, dayLabel, whenLabel, budgetUse, budgetTone } from '../../utils/expenses'
 
 // Vendor management → Expenses.
 //
@@ -248,7 +248,7 @@ function EditBill({ e, properties, today, onDone, onCancel }) {
 
   async function save() {
     setBusy(true); setErr('')
-    const { error } = await supabase.rpc('vendor_expense_edit', { p_id: e.id, p_amount: Number(f.amount), p_category: f.category, p_spent_on: f.spent_on, p_pid: f.pid.trim() || null, p_merchant: f.merchant.trim() || null, p_note: f.note.trim() || null, p_sub: f.category === 'materials' ? (f.sub || null) : null, p_vehicle: f.category === 'travel' ? (f.vehicle || null) : null, p_people: f.category === 'travel' && Number(f.people) > 0 ? Number(f.people) : null })
+    const { error } = await rpcWithTravel(supabase, 'vendor_expense_edit', { p_id: e.id, p_amount: Number(f.amount), p_category: f.category, p_spent_on: f.spent_on, p_pid: f.pid.trim() || null, p_merchant: f.merchant.trim() || null, p_note: f.note.trim() || null, p_sub: f.category === 'materials' ? (f.sub || null) : null, p_vehicle: f.category === 'travel' ? (f.vehicle || null) : null, p_people: f.category === 'travel' && Number(f.people) > 0 ? Number(f.people) : null })
     setBusy(false)
     if (error) { setErr(error.message); return }
     onDone()

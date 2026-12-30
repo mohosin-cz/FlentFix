@@ -58,6 +58,21 @@ export function travelOf(e) {
   return [VEHICLE[e.vehicle], n > 0 ? `${n} ${n === 1 ? 'person' : 'people'}` : ''].filter(Boolean).join(' · ')
 }
 
+// Calls a claim function with the travel fields, and if the database does not
+// take them yet (vendor_expense_travel.sql not applied) sends the claim again
+// without them rather than failing. So that nothing the vendor entered is
+// lost, the travel detail then goes at the front of the note.
+export async function rpcWithTravel(supabase, fn, args) {
+  let r = await supabase.rpc(fn, args)
+  if (r.error && (r.error.code === 'PGRST202' || /could not find the function/i.test(r.error.message || ''))) {
+    const { p_vehicle, p_people, ...rest } = args
+    const said = travelOf({ category: 'travel', vehicle: p_vehicle, people: p_people })
+    if (p_vehicle && said && 'p_note' in rest) rest.p_note = [said, rest.p_note].filter(Boolean).join(' — ').slice(0, 400)
+    r = await supabase.rpc(fn, rest)
+  }
+  return r
+}
+
 export const METHOD = { upi: 'UPI', bank: 'Bank transfer', cash: 'Cash', other: 'Other' }
 
 // One status reads differently for the two kinds of bill: a budget bill is
