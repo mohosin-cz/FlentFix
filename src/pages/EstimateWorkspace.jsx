@@ -2,7 +2,6 @@ import { useState, useEffect, useCallback } from 'react'
 import { useNavigate, useParams, useLocation } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { generateEstimate, resolveInspectionWithData } from '../utils/generateEstimate'
-import { generateInvoice } from '../utils/generateInvoice'
 import { sentAmount } from '../utils/estimateHelpers'
 import DisputeThread from '../components/DisputeThread'
 import QueryThread from '../components/QueryThread'
@@ -67,7 +66,7 @@ export default function EstimateWorkspace() {
   const [loading, setLoading]             = useState(true)
   const [generating, setGenerating]       = useState(false)
   const [genError, setGenError]           = useState(null)
-  const [creatingInvoice, setCreating]    = useState(false)
+  const creatingInvoice = false
   const [invoiceId, setInvoiceId]         = useState(null)
   const [userEmail, setUserEmail]         = useState(null)
   const [copied, setCopied]               = useState(false)
@@ -187,13 +186,12 @@ export default function EstimateWorkspace() {
     navigate(`/estimate/${result.id}`)
   }
 
-  async function handleCreateInvoice() {
-    if (!current?.id) return
-    setCreating(true)
-    const invId = await generateInvoice(current.id, userEmail)
-    setCreating(false)
-    if (invId) { setInvoiceId(invId); navigate(`/tax-invoice/${invId}`) }
-    else alert('Failed to create invoice — check approved items.')
+  // This used to mint a separate tax invoice with 18% GST on top. There is one
+  // invoice now, the landlord invoice, and it adds no GST: the estimate's line
+  // prices already include it.
+  function handleCreateInvoice() {
+    if (!current?.inspection_id) { alert('This estimate has no inspection behind it. Open the invoice from the property page.'); return }
+    navigate(`/invoice/${current.inspection_id}`)
   }
 
   // Current = latest estimate

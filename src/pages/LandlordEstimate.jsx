@@ -4,7 +4,7 @@ import { supabase } from '../lib/supabase'
 import LogoSpinner from '../components/LogoSpinner'
 import FlentWordmark from '../components/FlentWordmark'
 import { useHashScroll } from '../hooks/useHashScroll'
-import { landlordNumbers, costKind } from '../utils/estimateHelpers'
+import { landlordNumbers, costKind, onLandlordEstimate } from '../utils/estimateHelpers'
 import VideoFrame from '../components/VideoFrame'
 
 const HERO_TITLE    = 'Your home, cared for'
@@ -563,6 +563,10 @@ function titleCase(str) { return (str || '').replace(/_/g, ' ').replace(/\b\w/g,
 // exactly what the landlord was shown (and, if final, approved).
 const GST_NOTE_FROM = '2026-12-12T00:00:00+05:30'
 const showGstNote = (est) => !!est?.created_at && new Date(est.created_at) >= new Date(GST_NOTE_FROM)
+// From 30 Dec 2026 GST is inside each line price and the invoice adds nothing.
+// Estimates made between the two dates were quoted without GST and say so.
+const GST_INCLUSIVE_FROM = '2026-12-30T00:00:00+05:30'
+const gstInclusive = (est) => !!est?.created_at && new Date(est.created_at) >= new Date(GST_INCLUSIVE_FROM)
 
 // nil lines have no total.
 function itemTotal(item) {
@@ -813,9 +817,10 @@ export default function LandlordEstimate() {
   }
 
   // ── Computed ──────────────────────────────────────────────────────────────
-  // Hide removed, excluded, and nil-cost items from the landlord view
-  const visibleItems   = items.filter(i => i.status !== 'removed' && i.status !== 'excluded' && costKind(i.cost_type) !== 'nil')
-  const pendingCount   = visibleItems.filter(i => !i.status || i.status === 'pending').length
+  // Only lines staff removed or excluded are hidden. A no-price line is shown,
+  // but there is nothing on it to approve, so it never counts as pending.
+  const visibleItems   = items.filter(i => onLandlordEstimate(i, estimate))
+  const pendingCount   = visibleItems.filter(i => (!i.status || i.status === 'pending') && costKind(i.cost_type) !== 'nil').length
   // Use snapshot total (version), then stored estimate total, then client-side compute
   // The sent version's total still counts a line Flent dropped after sending,
   // so take dropped lines out here rather than waiting for a resend.
@@ -857,7 +862,7 @@ export default function LandlordEstimate() {
 
   // Sequential plate number across all sections, top to bottom — the same
   // numbers the workbench shows staff (landlordNumbers).
-  const plateOrder = landlordNumbers(visibleItems)
+  const plateOrder = landlordNumbers(visibleItems, estimate)
 
   const address  = inspection?.config?.address || ''
   const inspector = estimate?.inspector_name || '—'
@@ -1123,6 +1128,8 @@ export default function LandlordEstimate() {
                             </span>
                           ) : costKind(item.cost_type) === 'actuals' ? (
                             <span className="le-plate-actuals">At actual cost</span>
+                          ) : costKind(item.cost_type) === 'nil' ? (
+                            <span className="le-plate-actuals">No charge</span>
                           ) : null}
                         </div>
                         {costKind(item.cost_type) === 'actuals' && item.status !== 'rejected' && (
@@ -1188,7 +1195,7 @@ export default function LandlordEstimate() {
                             ) : (
                               <>
                                 {/* Approve when Flent replied last or no thread yet */}
-                                {(flentReplied || !hasThread) && (
+                                {(flentReplied || !hasThread) && costKind(item.cost_type) !== 'nil' && (
                                   <button
                                     className="le-btn-approve"
                                     disabled={!!submitting[item.id]}
@@ -1357,7 +1364,7 @@ export default function LandlordEstimate() {
           </div>
           {showGstNote(estimate) && (
             <div className="le-notes-body" style={{ marginTop: estimate?.notes ? 10 : 0 }}>
-              All prices are excluding GST. GST will be added in the invoice.
+              {gstInclusive(estimate) ? 'All prices are inclusive of GST.' : 'All prices are excluding GST. GST will be added in the invoice.'}
             </div>
           )}
         </div>

@@ -246,6 +246,13 @@ const MONO = "var(--font-mono, 'JetBrains Mono', 'Fira Mono', monospace)"
 
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`
 
+// The new invoicing process starts here. From this day GST is inside each line
+// price, nothing is added on the invoice, and a finalised invoice goes to the
+// invoice log sheet. Invoices finalised before it keep what was issued.
+const NEW_PROCESS_FROM = new Date('2026-12-30T00:00:00+05:30')
+const underNewProcess = (inv) => !inv || inv.status === 'draft' || !inv.finalised_at || new Date(inv.finalised_at) >= NEW_PROCESS_FROM
+const oneLine = (s) => (s || '').replace(/\s+/g, ' ').trim()
+
 function pullSummary(added, source, { available = 0, observations = 0, duplicates = 0, unpriced = 0, actuals = 0 } = {}) {
   const already = Math.max(0, available - observations - duplicates - added)
   let text = `Added ${plural(added, 'line', 'lines')} from ${source === 'both' ? 'the work orders and the estimate' : source === 'estimate' ? 'the estimate' : 'the work orders'}`
@@ -455,7 +462,13 @@ export default function LandlordInvoice() {
   // that the PID has come off, and older invoices were written without it.
   const [propertyAddress, setPropertyAddress] = useState('')
   const [notes, setNotes]                 = useState('')
-  const [taxRate, setTaxRate]             = useState(18)
+  // Not a choice any more. Zero on every invoice except the few issued with
+  // GST before the new process, which keep printing what the landlord was sent.
+  const [taxRate, setTaxRate]             = useState(0)
+  // One line saying what work this invoice is for. It is the description column
+  // in the invoice log sheet; drafted from the estimate, and anyone can reword it.
+  const [summary, setSummary]             = useState('')
+  const [summaryBusy, setSummaryBusy]     = useState(false)
   const [status, setStatus]               = useState('draft')
 
   // ── Load or create invoice ──
@@ -537,7 +550,7 @@ export default function LandlordInvoice() {
         issue_date:       issueDate,
         due_date:         dueDate,
         status:           'draft',
-        tax_rate:         18,
+        tax_rate:         0,
         notes:            '',
         landlord_name:    sheetLandlord,
         landlord_email:   '',
@@ -591,7 +604,8 @@ export default function LandlordInvoice() {
     }
     setPropertyAddress(inv.property_address || '')
     setNotes(inv.notes || '')
-    setTaxRate(inv.tax_rate ?? 18)
+    setTaxRate(Number(inv.tax_rate) || 0)
+    setSummary(inv.summary || '')
     setStatus(inv.status || 'draft')
   }
 
@@ -765,13 +779,40 @@ export default function LandlordInvoice() {
     }
     setFinalising(true)
     const next = final ? 'sent' : 'draft'
+    // The description goes with it. Left empty, the database writes one from
+    // the estimate as the invoice turns final, so the sheet row never has a gap.
+    const patch = { status: next, updated_at: new Date().toISOString() }
+    if (final) patch.summary = oneLine(summary) || null
     // the database stamps finalised_at / finalised_by; read them back
-    const { data: row, error: fErr } = await supabase.from('landlord_invoices').update({ status: next, updated_at: new Date().toISOString() }).eq('id', invoice.id)
-      .select('finalised_at, finalised_by, finalised_estimated').maybeSingle()
+    const { data: row, error: fErr } = await supabase.from('landlord_invoices').update(patch).eq('id', invoice.id)
+      .select('finalised_at, finalised_by, finalised_estimated, summary, sheet_logged_at').maybeSingle()
     setFinalising(false)
     if (fErr) { setNotice({ tone: 'err', text: `Couldn’t ${final ? 'finalise' : 'reopen'} — ${fErr.message}` }); return }
     setStatus(next); setInvoice(i => ({ ...i, status: next, ...(row || {}) }))
-    setNotice({ tone: 'ok', text: final ? 'Finalised — this counts as invoiced, and the property can now be closed.' : 'Back to draft — the property can’t close until it’s final again.' })
+    if (row && row.summary != null) setSummary(row.summary)
+    setNotice({ tone: 'ok', text: final ? 'Finalised — this counts as invoiced, and the property can now be closed. It reaches the invoice log sheet within 5 minutes.' : 'Back to draft — the property can’t close until it’s final again. Its row in the invoice log sheet stays as it is until then.' })
+  }
+
+  // ── The one-line description ──
+  // Saved on its own, the moment it is left, so it never waits on the lines.
+  async function saveSummary(text) {
+    if (!invoice?.id) return
+    const clean = oneLine(text)
+    setSummary(clean)
+    if (clean === oneLine(invoice.summary)) return
+    const { error: sErr } = await supabase.from('landlord_invoices').update({ summary: clean || null }).eq('id', invoice.id)
+    if (sErr) { setNotice({ tone: 'err', text: `Couldn’t save the description — ${sErr.message}` }); return }
+    setInvoice(i => ({ ...i, summary: clean || null }))
+  }
+
+  async function draftSummary() {
+    if (!invoice?.id) return
+    setSummaryBusy(true)
+    const { data, error: dErr } = await supabase.rpc('landlord_invoice_summary_draft', { p_invoice_id: invoice.id })
+    setSummaryBusy(false)
+    if (dErr) { setNotice({ tone: 'err', text: `Couldn’t write the description — ${dErr.message}` }); return }
+    if (!data) { setNotice({ tone: 'info', text: 'Nothing to describe yet. This property has no approved estimate lines and the invoice has no lines.' }); return }
+    saveSummary(data)
   }
 
   // ── Save ──
@@ -780,7 +821,7 @@ export default function LandlordInvoice() {
     setSaving(true)
     try {
       const sub = lineItems.reduce((s, i) => s + (Number(i.qty) || 1) * (Number(i.unit_price) || 0), 0)
-      const tax = sub * (Number(taxRate) / 100)
+      const tax = sub * (Number(taxRate) / 100)   // zero, unless issued with GST before the new process
 
       const numbered = lineItems.map((item, idx) => sanitizeLineItem({
         sl_no:       idx + 1,
@@ -964,6 +1005,35 @@ export default function LandlordInvoice() {
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', fontSize: 12.5, lineHeight: 1.5, borderRadius: 6, padding: '9px 13px', background: '#fbf6ec', border: '1px solid #ead9b5', color: '#7a5a1c' }}>
             <span style={{ flex: '1 1 260px' }}><b>Draft.</b> It doesn’t count as invoiced yet, and the property can’t be closed until it’s final. Check the lines, then finalise.</span>
             {!editing && <button onClick={() => setFinal(true)} disabled={finalising} style={{ padding: '6px 12px', border: 'none', borderRadius: 6, background: '#5e8a6e', color: '#fff', cursor: 'pointer', fontSize: 12, fontWeight: 700 }}>{finalising ? 'Finalising…' : '✓ Finalise'}</button>}
+          </div>
+        </div>
+      )}
+
+      {/* ── DESCRIPTION ── one line for the invoice log sheet; never printed */}
+      {!loading && invoice && underNewProcess(invoice) && (
+        <div className="inv-noprint" style={{ maxWidth: 860, margin: '10px auto 0', padding: isMobile ? '0 14px' : '0 24px' }}>
+          <div style={{ background: '#fff', border: '1px solid #e5e5e5', borderRadius: 6, padding: '10px 14px' }}>
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap', marginBottom: 6 }}>
+              <label htmlFor="inv-summary" style={{ fontSize: 12, fontWeight: 600, color: '#1a1a1a' }}>Invoice description</label>
+              <span style={{ fontSize: 11.5, color: '#888' }}>One line on the work done. It goes to the invoice log sheet, not on the invoice.</span>
+            </div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <input id="inv-summary" value={summary} onChange={e => setSummary(e.target.value)} onBlur={e => saveSummary(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur() }}
+                placeholder="Left empty, it is written from the estimate when you finalise"
+                style={{ flex: '1 1 260px', minWidth: 0, minHeight: 36, border: '1px solid #ddd', borderRadius: 6, padding: '6px 10px', fontSize: 13, fontFamily: 'inherit', color: '#1a1a1a', outline: 'none' }} />
+              <button type="button" onClick={draftSummary} disabled={summaryBusy}
+                style={{ minHeight: 36, padding: '0 12px', border: '1px solid #ddd', borderRadius: 6, background: '#fff', color: '#555', cursor: summaryBusy ? 'wait' : 'pointer', fontSize: 12, whiteSpace: 'nowrap' }}>
+                {summaryBusy ? 'Writing…' : summary ? 'Rewrite from estimate' : 'Write from estimate'}
+              </button>
+            </div>
+            {status !== 'draft' && (
+              <div style={{ fontSize: 11.5, marginTop: 7, color: invoice.sheet_logged_at ? '#5e8a6e' : '#8a6d1c' }}>
+                {invoice.sheet_logged_at
+                  ? `✓ In the invoice log sheet since ${new Date(invoice.sheet_logged_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}. A change here updates its row.`
+                  : 'Not in the invoice log sheet yet. The sheet picks up finalised invoices every 5 minutes.'}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1197,20 +1267,18 @@ export default function LandlordInvoice() {
           {/* Totals */}
           <div style={{ display: 'flex', justifyContent: 'flex-end', padding: '16px 0 0', borderTop: '1px solid #e8e8e8', marginTop: editing ? 0 : 0 }}>
             <div style={{ width: 280, maxWidth: '100%' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0', fontSize: 13 }}>
-                <span style={{ color: '#666' }}>Subtotal</span>
-                <span style={{ fontFamily: MONO }}>₹{fmt(subtotal)}</span>
-              </div>
-              {/* While editing the row always shows, so a 0% invoice can get its GST back */}
-              {(editing || Number(taxRate) > 0) && (
+              {/* With nothing added on top, a subtotal would only repeat the total */}
+              {Number(taxRate) > 0 && (
                 <div style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0', fontSize: 13 }}>
-                  <span style={{ color: '#666', display: 'flex', alignItems: 'center', gap: 6 }}>
-                    GST
-                    {editing
-                      ? <input type="number" value={taxRate} onChange={e => setTaxRate(e.target.value)} style={{ width: 40, fontFamily: MONO, fontSize: 13, border: 'none', borderBottom: '1px solid #ddd', outline: 'none', textAlign: 'center' }} />
-                      : <span>{taxRate}</span>}
-                    %
-                  </span>
+                  <span style={{ color: '#666' }}>Subtotal</span>
+                  <span style={{ fontFamily: MONO }}>₹{fmt(subtotal)}</span>
+                </div>
+              )}
+              {/* Only on an invoice issued with GST before the new process. It
+                  shows what was sent and cannot be changed. */}
+              {Number(taxRate) > 0 && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0', fontSize: 13 }}>
+                  <span style={{ color: '#666' }}>GST {Number(taxRate)}%</span>
                   <span style={{ fontFamily: MONO }}>₹{fmt(Math.round(taxAmount))}</span>
                 </div>
               )}
@@ -1237,7 +1305,9 @@ export default function LandlordInvoice() {
             {/* Follows the invoice's own rate, so the terms never contradict the totals above */}
             {Number(taxRate) > 0
               ? `All amounts in INR. Prices are exclusive of GST; GST at ${Number(taxRate)}% is added to the subtotal above.`
-              : 'All amounts in INR. No GST has been charged on this invoice.'}
+              : underNewProcess(invoice)
+                ? 'All amounts are in INR and inclusive of GST.'
+                : 'All amounts in INR. No GST has been charged on this invoice.'}
           </div>
           <div style={{ marginTop: 24, textAlign: 'center', fontSize: 13, color: '#aaa' }}>
             Thank you for your trust in Flent. 🏠
