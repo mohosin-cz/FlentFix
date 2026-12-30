@@ -76,14 +76,26 @@ export function invPrice(r) {
   return Math.round((parseFloat(r.price_inc) || 0) * (1 + (r.margin_percent || 0) / 100))
 }
 
+// What the landlord's estimate shows: every line except the ones staff removed
+// or excluded in the workbench. A no-price line is shown too, as "No charge",
+// with nothing to approve and nothing added to the total.
+//
+// Until 30 Dec 2026 no-price lines were hidden. An estimate made final before
+// that was approved without them and is frozen, so it stays as it was approved.
+const NIL_SHOWN_FROM = new Date('2026-12-30T00:00:00+05:30')
+export function hidesNil(est) { return !!est?.locked && !!est.locked_at && new Date(est.locked_at) < NIL_SHOWN_FROM }
+export function onLandlordEstimate(it, est) {
+  return it.status !== 'removed' && it.status !== 'excluded' && !(hidesNil(est) && costKind(it.cost_type) === 'nil')
+}
+
 // The number each line carries on the landlord's estimate (01, 02, …), so the
 // workbench and the landlord can both say "item 07" and mean the same line.
-// Same rules as LandlordEstimate: only lines the landlord sees (not removed,
-// excluded or nil), grouped by the room they were captured in — rooms in walk
-// order (their lowest sort_order), "Whole Home" last — numbered top to bottom.
-export function landlordNumbers(items) {
+// Same rules as LandlordEstimate: only lines the landlord sees, grouped by the
+// room they were captured in — rooms in walk order (their lowest sort_order),
+// "Whole Home" last — numbered top to bottom.
+export function landlordNumbers(items, est) {
   const seen = (items || [])
-    .filter(i => i.status !== 'removed' && i.status !== 'excluded' && costKind(i.cost_type) !== 'nil')
+    .filter(i => onLandlordEstimate(i, est))
     .sort((a, b) => (a.sort_order ?? 9999) - (b.sort_order ?? 9999))
   const rooms = new Map()
   for (const it of seen) {
