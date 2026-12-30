@@ -3,7 +3,7 @@ import { supabase } from '../../lib/supabase'
 import CaptureUpload from './CaptureUpload'
 import SitePicker from '../attend/SitePicker'
 import { newSubmissionId } from '../../utils/vendorOnboard'
-import { CATEGORY, SUB, orderedSubs, whatOf, METHOD, M, statusOf, num, rupee, todayIST, addDays, dayLabel, budgetUse, budgetTone, expenseFolder } from '../../utils/expenses'
+import { CATEGORY, SUB, orderedSubs, whatOf, METHOD, M, statusOf, num, rupee, todayIST, addDays, dayLabel, budgetUse, budgetTone, expenseFolder, VEHICLE, travelOf, rpcWithTravel } from '../../utils/expenses'
 
 // The vendor's money, in the portal: the budget they are carrying, and what
 // they are owed for things they paid for themselves.
@@ -91,6 +91,8 @@ function BillForm({ token, data, startSource, onDone, onClose }) {
   const [source, setSource] = useState(budget ? startSource : 'own')
   const [category, setCategory] = useState(budget && startSource === 'budget' ? 'travel' : 'materials')
   const [sub, setSub] = useState('')
+  const [vehicle, setVehicle] = useState('')          // travel only: bike · auto · cab
+  const [people, setPeople] = useState(1)             // travel only: how many went on this fare
   const [amount, setAmount] = useState('')
   const [spentOn, setSpentOn] = useState(today)
   const [pid, setPid] = useState('')
@@ -107,9 +109,11 @@ function BillForm({ token, data, startSource, onDone, onClose }) {
   const isJob = category === 'materials'
   const subs = orderedSubs(data.trade, data.usual)
   const needsSub = isJob && !sub
+  const isTravel = category === 'travel'
+  const needsVehicle = isTravel && !vehicle
   const needsNote = (category === 'other' || (isJob && sub === 'other')) && !note.trim()
-  const blocked = !(amt > 0) || docs.length === 0 || needsSub || needsNote || (!pid && !noPid)
-  const why = docs.length === 0 ? 'Add a photo of the bill.' : !(amt > 0) ? 'Enter the amount on the bill.' : needsSub ? 'Choose what you bought or paid for.' : (!pid && !noPid) ? 'Choose the property, or say it was not for one.' : needsNote ? 'Say what it was for.' : ''
+  const blocked = !(amt > 0) || docs.length === 0 || needsSub || needsVehicle || needsNote || (!pid && !noPid)
+  const why = docs.length === 0 ? 'Add a photo of the bill.' : !(amt > 0) ? 'Enter the amount on the bill.' : needsSub ? 'Choose what you bought or paid for.' : needsVehicle ? 'Choose bike, auto or cab.' : (!pid && !noPid) ? 'Choose the property, or say it was not for one.' : needsNote ? 'Say what it was for.' : ''
 
   const setDoc = (i, path) => setDocs(d => {
     const next = [...d]
@@ -119,10 +123,11 @@ function BillForm({ token, data, startSource, onDone, onClose }) {
 
   async function send() {
     setBusy(true); setErr('')
-    const { data: out, error } = await supabase.rpc('attend_expense_submit', {
+    const { data: out, error } = await rpcWithTravel(supabase, 'attend_expense_submit', {
       p_token: token, p_source: source, p_category: category, p_amount: amt, p_spent_on: spentOn,
       p_pid: noPid ? null : pid, p_merchant: merchant.trim() || null, p_note: note.trim() || null, p_docs: docs,
       p_sub: isJob ? sub : null,
+      p_vehicle: isTravel ? vehicle : null, p_people: isTravel ? people : null,
     })
     setBusy(false)
     if (error) { setErr(error.message); return }
@@ -184,6 +189,26 @@ function BillForm({ token, data, startSource, onDone, onClose }) {
           </div>
           <div style={{ fontSize: 11.5, color: C.muted, marginTop: 6 }}>{CATEGORY[category].hint}</div>
         </div>
+
+        {isTravel && (
+          <div>
+            <Label>How did you travel?</Label>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6 }}>
+              {Object.entries(VEHICLE).map(([k, l]) => (
+                <button key={k} type="button" aria-pressed={vehicle === k} onClick={() => setVehicle(k)}
+                  style={{ ...pill(vehicle === k), fontFamily: 'inherit', fontSize: 13.5, minHeight: 48 }}>{l}</button>
+              ))}
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 12 }}>
+              <span style={{ flex: 1, fontSize: 13, color: C.dim }}>How many people travelled?<span style={{ display: 'block', fontSize: 11.5, color: C.muted }}>Count yourself too.</span></span>
+              <button type="button" aria-label="One person fewer" onClick={() => setPeople(n => Math.max(1, n - 1))} disabled={people <= 1}
+                style={{ ...pill(false), fontFamily: 'inherit', width: 48, minHeight: 48, fontSize: 20, opacity: people <= 1 ? 0.4 : 1 }}>−</button>
+              <span aria-live="polite" style={{ minWidth: 28, textAlign: 'center', fontSize: 18, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{people}</span>
+              <button type="button" aria-label="One person more" onClick={() => setPeople(n => Math.min(20, n + 1))} disabled={people >= 20}
+                style={{ ...pill(false), fontFamily: 'inherit', width: 48, minHeight: 48, fontSize: 20, opacity: people >= 20 ? 0.4 : 1 }}>+</button>
+            </div>
+          </div>
+        )}
 
         {isJob && (
           <div>
@@ -274,7 +299,7 @@ function BillRow({ e, token, onChanged }) {
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
         <Chip ink={st.ink} soft={st.soft}>{st.vendor}</Chip>
         <span style={{ fontSize: 12, color: C.muted, fontFamily: MONO }}>
-          {dayLabel(e.spent_on)} · {e.source === 'budget' ? 'from budget' : 'own money'}{e.pid ? ` · ${e.property || 'PID ' + e.pid}` : ''}
+          {dayLabel(e.spent_on)} · {e.source === 'budget' ? 'from budget' : 'own money'}{travelOf(e) ? ` · ${travelOf(e)}` : ''}{e.pid ? ` · ${e.property || 'PID ' + e.pid}` : ''}
         </span>
       </div>
       {changed && <div style={{ fontSize: 12, color: C.dim }}>You claimed {rupee(e.amount)}; the office accepted {rupee(e.approved_amount)}.</div>}
